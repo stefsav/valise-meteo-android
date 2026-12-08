@@ -1,10 +1,12 @@
 package com.stefrun64.valisemeteo
 
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -17,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -49,7 +52,12 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.Locale
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.roundToInt
+import kotlin.math.sin
+import kotlin.math.sqrt
 
 enum class TripSetting(val label: String) {
     RANDONNEE("Randonnée / Trek"),
@@ -83,8 +91,46 @@ data class WeatherResult(
     val note: String? = null
 )
 
+data class GeoPoint(
+    val name: String,
+    val country: String,
+    val lat: Double,
+    val lon: Double
+)
+
+data class RoadSummary(
+    val depName: String,
+    val arrName: String,
+    val distanceKm: Int,
+    val durationHours: Double,
+    val isEstimated: Boolean,
+    val fuelCostEur: Double,
+    val tollCostEur: Double,
+    val breakCount: Int,
+    val arrivalTimeFormatted: String?
+)
+
+data class FlightSummary(
+    val flightNumber: String,
+    val depAirport: String,
+    val terminalLabel: String,
+    val departureTime: String,
+    val destination: String
+)
+
+data class TrainSummary(
+    val trainNumber: String?,
+    val depStation: String,
+    val destination: String,
+    val departureTime: String,
+    val estimatedTrainDurationText: String?
+)
+
 data class SavedTripState(
     val destination: String,
+    val departureCity: String,
+    val departureTime: String,
+    val transportNumber: String,
     val daysText: String,
     val maxWeightKgText: String,
     val setting: TripSetting,
@@ -122,6 +168,9 @@ private fun saveTripState(context: Context, state: SavedTripState) {
     }
     val root = JSONObject().apply {
         put("destination", state.destination)
+        put("departureCity", state.departureCity)
+        put("departureTime", state.departureTime)
+        put("transportNumber", state.transportNumber)
         put("daysText", state.daysText)
         put("maxWeightKgText", state.maxWeightKgText)
         put("setting", state.setting.name)
@@ -141,6 +190,9 @@ private fun loadTripState(context: Context): SavedTripState? {
     return try {
         val root = JSONObject(raw)
         val dest = root.optString("destination", "Nice")
+        val depCity = root.optString("departureCity", "Paris")
+        val depTime = root.optString("departureTime", "")
+        val trNumber = root.optString("transportNumber", "")
         val days = root.optString("daysText", "5")
         val maxWeight = root.optString("maxWeightKgText", "")
         val setting = runCatching {
@@ -165,14 +217,25 @@ private fun loadTripState(context: Context): SavedTripState? {
                 )
             }
         }
-        if (loadedItems.isEmpty()) null else SavedTripState(dest, days, maxWeight, setting, transport, header, loadedItems)
+        if (loadedItems.isEmpty()) null else SavedTripState(
+            destination = dest,
+            departureCity = depCity,
+            departureTime = depTime,
+            transportNumber = trNumber,
+            daysText = days,
+            maxWeightKgText = maxWeight,
+            setting = setting,
+            transport = transport,
+            headerInfo = header,
+            items = loadedItems
+        )
     } catch (_: Exception) {
         null
     }
 }
 
 private fun detectSetting(destination: String): TripSetting? {
-    val q = destination.lowercase()
+    val q = destination.lowercase(Locale.FRANCE)
     return when {
         listOf("gr20", "tmb", "trek", "rando", "randonnée", "bivouac", "sentier").any { q.contains(it) } -> TripSetting.RANDONNEE
         listOf("nice", "cannes", "marseille", "plage", "mer", "corse", "majorque", "ibiza").any { q.contains(it) } -> TripSetting.MER
@@ -183,7 +246,7 @@ private fun detectSetting(destination: String): TripSetting? {
 }
 
 private fun estimateItemWeightKg(name: String): Double {
-    val q = name.lowercase()
+    val q = name.lowercase(Locale.FRANCE)
     return when {
         listOf("tente", "duvet", "sac de couchage").any { q.contains(it) } -> 1.20
         listOf("chaussure", "rando", "basket", "sandale", "tong").any { q.contains(it) } -> 0.70
@@ -198,12 +261,86 @@ private fun estimateItemWeightKg(name: String): Double {
 }
 
 private fun formatGramsOrKg(weightKg: Double): String {
-    val grams = (weightKg * 1000).toInt()
+    val grams = (weightKg * 1000).roundToInt()
     return if (grams >= 1000) {
         String.format(Locale.FRANCE, "%.1f kg", weightKg)
     } else {
         "$grams g"
     }
+}
+
+private fun formatDurationHours(hours: Double): String {
+    if (!hours.isFinite() || hours < 0.0) return "—"
+    var h = hours.toInt()
+    var m = ((hours - h) * 60).roundToInt()
+    if (m >= 60) {
+        h += 1
+        m -= 60
+    }
+    return if (h > 0) "${h}h ${String.format(Locale.FRANCE, "%02d", m)}min" else "${m}min"
+}
+
+private fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+    val r = 6371.0
+    val dLat = Math.toRadians(lat2 - lat1)
+    val dLon = Math.toRadians(lon2 - lon1)
+    val a = sin(dLat / 2) * sin(dLat / 2) +
+        cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
+        sin(dLon / 2) * sin(dLon / 2)
+    return r * 2 * atan2(sqrt(a), sqrt(1 - a))
+}
+
+private fun computeArrivalTime(depTimeStr: String, durationHours: Double): String? {
+    val parts = depTimeStr.trim().split(":")
+    if (parts.size < 2) return null
+    val h = parts[0].toIntOrNull() ?: return null
+    val m = parts[1].toIntOrNull() ?: return null
+    if (h !in 0..23 || m !in 0..59 || !durationHours.isFinite()) return null
+    val totalMinutes = (h * 60 + m + (durationHours * 60).roundToInt()) % (24 * 60)
+    val normalized = if (totalMinutes < 0) totalMinutes + 24 * 60 else totalMinutes
+    val arrH = normalized / 60
+    val arrM = normalized % 60
+    return String.format(Locale.FRANCE, "%02dh%02d", arrH, arrM)
+}
+
+private fun buildFlightSummary(flightRaw: String, depTime: String, destination: String): FlightSummary? {
+    val code = flightRaw.trim().uppercase(Locale.FRANCE).replace(" ", "")
+    if (code.isBlank() && depTime.isBlank()) return null
+    val flightNum = code.ifBlank { "VOL" }
+    val (airport, terminal) = when {
+        flightNum.startsWith("AF") -> "Paris CDG" to "Terminal 2E (à vérifier)"
+        flightNum.startsWith("TO") || flightNum.startsWith("U2") || flightNum.startsWith("EZY") ->
+            "Paris Orly" to "Terminal 1 (à vérifier)"
+        else -> "Aéroport de départ" to "Terminal selon billet"
+    }
+    val timeLabel = depTime.trim().ifBlank { "Horaire à préciser" }
+    return FlightSummary(
+        flightNumber = flightNum,
+        depAirport = airport,
+        terminalLabel = terminal,
+        departureTime = timeLabel,
+        destination = destination.ifBlank { "Destination" }
+    )
+}
+
+private fun buildTrainSummary(
+    trainRaw: String,
+    depCity: String,
+    depTime: String,
+    destination: String,
+    roadSummary: RoadSummary?
+): TrainSummary {
+    val cleanNum = trainRaw.trim().uppercase(Locale.FRANCE).takeIf { it.isNotBlank() }
+    val station = depCity.trim().ifBlank { "Gare de départ" }
+    val timeLabel = depTime.trim().ifBlank { "Horaire à préciser" }
+    val estTrainDur = roadSummary?.let { formatDurationHours(it.durationHours * 0.7) }
+    return TrainSummary(
+        trainNumber = cleanNum,
+        depStation = station,
+        destination = destination.ifBlank { "Destination" },
+        departureTime = timeLabel,
+        estimatedTrainDurationText = estTrainDur
+    )
 }
 
 private fun buildDefaultItems(days: Int, setting: TripSetting): List<PackingItem> {
@@ -273,6 +410,88 @@ private fun httpGetJson(urlStr: String): JSONObject {
     }
 }
 
+private suspend fun geocodeCity(city: String): GeoPoint? = withContext(Dispatchers.IO) {
+    val clean = city.trim()
+    if (clean.isBlank()) return@withContext null
+    try {
+        val encoded = Uri.encode(clean)
+        val geoJson = httpGetJson("https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=1&language=fr&format=json")
+        val results = geoJson.optJSONArray("results") ?: return@withContext null
+        if (results.length() == 0) return@withContext null
+        val first = results.getJSONObject(0)
+        GeoPoint(
+            name = first.optString("name", clean),
+            country = first.optString("country", ""),
+            lat = first.getDouble("latitude"),
+            lon = first.getDouble("longitude")
+        )
+    } catch (_: Exception) {
+        null
+    }
+}
+
+private suspend fun computeRoadSummary(
+    depCity: String,
+    arrCity: String,
+    depTime: String
+): RoadSummary? = withContext(Dispatchers.IO) {
+    val cleanDep = depCity.trim()
+    val cleanArr = arrCity.trim()
+    if (cleanDep.isBlank() || cleanArr.isBlank()) return@withContext null
+
+    val depPoint = geocodeCity(cleanDep)
+    val arrPoint = geocodeCity(cleanArr)
+
+    var distKm = if (depPoint != null && arrPoint != null) {
+        haversineKm(depPoint.lat, depPoint.lon, arrPoint.lat, arrPoint.lon)
+    } else {
+        250.0
+    }
+    var durationH = distKm / 90.0
+    var estimated = true
+
+    if (depPoint != null && arrPoint != null) {
+        try {
+            val osrmUrl =
+                "https://router.project-osrm.org/route/v1/driving/${depPoint.lon},${depPoint.lat};${arrPoint.lon},${arrPoint.lat}?overview=false"
+            val routeJson = httpGetJson(osrmUrl)
+            val routes = routeJson.optJSONArray("routes")
+            if (routes != null && routes.length() > 0) {
+                val r = routes.getJSONObject(0)
+                val distMeters = r.optDouble("distance", 0.0)
+                val durSec = r.optDouble("duration", 0.0)
+                if (distMeters > 0.0 && durSec > 0.0) {
+                    distKm = distMeters / 1000.0
+                    durationH = durSec / 3600.0
+                    estimated = false
+                }
+            }
+        } catch (_: Exception) {
+            // Repli sur estimation distance/90 km/h
+        }
+    }
+
+    val roundedKm = max(1, distKm.roundToInt())
+    val fuelEur = roundedKm * 0.08 * 1.90
+    val bothFrance = (depPoint?.country == "France" || depPoint == null) &&
+        (arrPoint?.country == "France" || arrPoint == null)
+    val tollEur = if (bothFrance) roundedKm * 0.09 else 0.0
+    val breaks = max(0, (durationH / 2.0).toInt())
+    val arrival = computeArrivalTime(depTime, durationH)
+
+    RoadSummary(
+        depName = depPoint?.name ?: cleanDep,
+        arrName = arrPoint?.name ?: cleanArr,
+        distanceKm = roundedKm,
+        durationHours = durationH,
+        isEstimated = estimated,
+        fuelCostEur = fuelEur,
+        tollCostEur = tollEur,
+        breakCount = breaks,
+        arrivalTimeFormatted = arrival
+    )
+}
+
 private fun fallbackForecast(city: String, days: Int, reason: String): WeatherResult {
     val count = days.coerceIn(1, 7)
     val baseMax = when (detectSetting(city)) {
@@ -296,19 +515,9 @@ private fun fallbackForecast(city: String, days: Int, reason: String): WeatherRe
 private suspend fun fetchOpenMeteo(city: String, days: Int): WeatherResult = withContext(Dispatchers.IO) {
     val cleanCity = city.trim().ifBlank { "Paris" }
     try {
-        val encoded = Uri.encode(cleanCity)
-        val geoJson = httpGetJson("https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=1&language=fr&format=json")
-        val results = geoJson.optJSONArray("results")
-        if (results == null || results.length() == 0) {
-            return@withContext fallbackForecast(cleanCity, days, "ville introuvable")
-        }
-        val first = results.getJSONObject(0)
-        val lat = first.getDouble("latitude")
-        val lon = first.getDouble("longitude")
-        val resolvedName = first.optString("name", cleanCity)
-
+        val point = geocodeCity(cleanCity) ?: return@withContext fallbackForecast(cleanCity, days, "ville introuvable")
         val forecastJson = httpGetJson(
-            "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&daily=temperature_2m_max,temperature_2m_min&timezone=auto"
+            "https://api.open-meteo.com/v1/forecast?latitude=${point.lat}&longitude=${point.lon}&daily=temperature_2m_max,temperature_2m_min&timezone=auto"
         )
         val daily = forecastJson.optJSONObject("daily")
         val times = daily?.optJSONArray("time")
@@ -316,7 +525,7 @@ private suspend fun fetchOpenMeteo(city: String, days: Int): WeatherResult = wit
         val minArr = daily?.optJSONArray("temperature_2m_min")
 
         if (times == null || maxArr == null || minArr == null || times.length() == 0) {
-            return@withContext fallbackForecast(resolvedName, days, "données vides")
+            return@withContext fallbackForecast(point.name, days, "données vides")
         }
 
         val limit = minOf(days.coerceIn(1, 7), times.length())
@@ -329,7 +538,7 @@ private suspend fun fetchOpenMeteo(city: String, days: Int): WeatherResult = wit
         }
 
         WeatherResult(
-            cityName = resolvedName,
+            cityName = point.name,
             days = forecasts,
             fromApi = true,
             note = null
@@ -337,6 +546,34 @@ private suspend fun fetchOpenMeteo(city: String, days: Int): WeatherResult = wit
     } catch (_: Exception) {
         fallbackForecast(cleanCity, days, "hors-ligne ou réseau indisponible")
     }
+}
+
+private fun buildShareText(
+    headerInfo: String,
+    totalWeightKg: Double,
+    remainingWeightKg: Double,
+    weather: WeatherResult?,
+    roadSummary: RoadSummary?,
+    items: List<PackingItem>
+): String {
+    val sb = StringBuilder()
+    sb.appendLine("Valise Météo — $headerInfo")
+    sb.appendLine("Poids total : ${String.format(Locale.FRANCE, "%.2f", totalWeightKg)} kg (reste : ${String.format(Locale.FRANCE, "%.2f", remainingWeightKg)} kg)")
+    if (roadSummary != null) {
+        sb.appendLine("Trajet : ${roadSummary.depName} -> ${roadSummary.arrName} (${roadSummary.distanceKm} km, ${formatDurationHours(roadSummary.durationHours)}, essence ~${roadSummary.fuelCostEur.roundToInt()}€, péage ~${roadSummary.tollCostEur.roundToInt()}€)")
+    }
+    if (weather != null && weather.days.isNotEmpty()) {
+        sb.appendLine("Météo (${weather.cityName}) :")
+        weather.days.forEach { d ->
+            sb.appendLine("• ${d.date} : ${d.tMin}° / ${d.tMax}°")
+        }
+    }
+    sb.appendLine("Check-list :")
+    items.forEach { item ->
+        val mark = if (item.checked) "[x]" else "[ ]"
+        sb.appendLine("$mark ${item.name} (${formatGramsOrKg(item.weightKg)})")
+    }
+    return sb.toString().trim()
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -347,6 +584,9 @@ fun ValiseMeteoScreen() {
     val saved = remember { loadTripState(context) }
 
     var destination by remember { mutableStateOf(saved?.destination ?: "Nice") }
+    var departureCity by remember { mutableStateOf(saved?.departureCity ?: "Paris") }
+    var departureTime by remember { mutableStateOf(saved?.departureTime ?: "") }
+    var transportNumber by remember { mutableStateOf(saved?.transportNumber ?: "") }
     var daysText by remember { mutableStateOf(saved?.daysText ?: "5") }
     var maxWeightKgText by remember { mutableStateOf(saved?.maxWeightKgText ?: "") }
     var setting by remember { mutableStateOf(saved?.setting ?: TripSetting.MER) }
@@ -357,7 +597,13 @@ fun ValiseMeteoScreen() {
         mutableStateOf(saved?.headerInfo ?: "5 jour(s) à Nice • Mer / Plage • Train")
     }
     var weather by remember { mutableStateOf<WeatherResult?>(null) }
+    var roadSummary by remember { mutableStateOf<RoadSummary?>(null) }
+    var flightSummary by remember { mutableStateOf<FlightSummary?>(null) }
+    var trainSummary by remember { mutableStateOf<TrainSummary?>(null) }
     var isLoadingWeather by remember { mutableStateOf(false) }
+
+    var editingIndex by remember { mutableStateOf<Int?>(null) }
+    var editingWeightText by remember { mutableStateOf("") }
 
     val items = remember {
         mutableStateListOf<PackingItem>().apply {
@@ -370,11 +616,17 @@ fun ValiseMeteoScreen() {
     val remainingWeightKg = items.filterNot { it.checked }.sumOf { it.weightKg }
     val parsedLimitKg = maxWeightKgText.replace(",", ".").toDoubleOrNull()?.takeIf { it > 0.0 }
 
-    LaunchedEffect(destination, daysText, maxWeightKgText, setting, transport, headerInfo, items.toList()) {
+    LaunchedEffect(
+        destination, departureCity, departureTime, transportNumber,
+        daysText, maxWeightKgText, setting, transport, headerInfo, items.toList()
+    ) {
         saveTripState(
             context = context,
             state = SavedTripState(
                 destination = destination,
+                departureCity = departureCity,
+                departureTime = departureTime,
+                transportNumber = transportNumber,
                 daysText = daysText,
                 maxWeightKgText = maxWeightKgText,
                 setting = setting,
@@ -383,6 +635,45 @@ fun ValiseMeteoScreen() {
                 items = items.toList()
             )
         )
+    }
+
+    editingIndex?.let { idx ->
+        if (idx in items.indices) {
+            AlertDialog(
+                onDismissRequest = { editingIndex = null },
+                title = { Text("Modifier le poids") },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(text = items[idx].name, style = MaterialTheme.typography.bodyMedium)
+                        OutlinedTextField(
+                            value = editingWeightText,
+                            onValueChange = { editingWeightText = it },
+                            label = { Text("Poids en kg (ex. 0.45)") },
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            val parsed = editingWeightText.replace(",", ".").toDoubleOrNull()
+                            if (parsed != null && parsed >= 0.0) {
+                                items[idx] = items[idx].copy(weightKg = parsed)
+                            }
+                            editingIndex = null
+                        }
+                    ) {
+                        Text("OK")
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { editingIndex = null }) {
+                        Text("Annuler")
+                    }
+                }
+            )
+        }
     }
 
     LazyColumn(
@@ -478,6 +769,60 @@ fun ValiseMeteoScreen() {
         }
 
         item {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (transport == TransportMode.VOITURE || transport == TransportMode.TRAIN) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = departureCity,
+                            onValueChange = { departureCity = it },
+                            label = {
+                                Text(if (transport == TransportMode.TRAIN) "Gare / ville départ" else "Ville de départ")
+                            },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = departureTime,
+                            onValueChange = { departureTime = it },
+                            label = { Text("Heure (ex. 08:30)") },
+                            modifier = Modifier.width(132.dp),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text)
+                        )
+                    }
+                }
+                if (transport == TransportMode.AVION || transport == TransportMode.TRAIN) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = transportNumber,
+                            onValueChange = { transportNumber = it.uppercase(Locale.FRANCE) },
+                            label = {
+                                Text(if (transport == TransportMode.AVION) "N° de vol (ex. AF1234)" else "N° de train (opt.)")
+                            },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        if (transport == TransportMode.AVION) {
+                            OutlinedTextField(
+                                value = departureTime,
+                                onValueChange = { departureTime = it },
+                                label = { Text("Décollage (ex. 14:35)") },
+                                modifier = Modifier.width(142.dp),
+                                singleLine = true
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -493,14 +838,32 @@ fun ValiseMeteoScreen() {
 
                         isLoadingWeather = true
                         scope.launch {
-                            weather = fetchOpenMeteo(destLabel, d)
+                            val wRes = fetchOpenMeteo(destLabel, d)
+                            weather = wRes
+
+                            val rRes = if (transport == TransportMode.VOITURE || transport == TransportMode.TRAIN) {
+                                computeRoadSummary(departureCity, wRes.cityName, departureTime)
+                            } else {
+                                null
+                            }
+                            roadSummary = rRes
+                            flightSummary = if (transport == TransportMode.AVION) {
+                                buildFlightSummary(transportNumber, departureTime, wRes.cityName)
+                            } else {
+                                null
+                            }
+                            trainSummary = if (transport == TransportMode.TRAIN) {
+                                buildTrainSummary(transportNumber, departureCity, departureTime, wRes.cityName, rRes)
+                            } else {
+                                null
+                            }
                             isLoadingWeather = false
                         }
                     },
                     enabled = !isLoadingWeather,
                     modifier = Modifier.weight(1f)
                 ) {
-                    Text(if (isLoadingWeather) "Chargement météo..." else "Générer la check-list & météo")
+                    Text(if (isLoadingWeather) "Calcul & météo..." else "Générer la check-list & météo")
                 }
 
                 OutlinedButton(
@@ -511,6 +874,90 @@ fun ValiseMeteoScreen() {
                     }
                 ) {
                     Text("Réinitialiser")
+                }
+            }
+        }
+
+        flightSummary?.let { f ->
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Vol ${f.flightNumber} • ${f.depAirport} -> ${f.destination}",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = "Terminal : ${f.terminalLabel} • Décollage : ${f.departureTime}",
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "Porte d'embarquement confirmée sur les écrans (~2h avant le départ).",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        }
+
+        trainSummary?.let { t ->
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        val titlePrefix = t.trainNumber?.let { "Train $it • " } ?: "Train • "
+                        Text(
+                            text = "$titlePrefix${t.depStation} -> ${t.destination}",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = buildString {
+                                append("Départ : ${t.departureTime}")
+                                t.estimatedTrainDurationText?.let { append(" • Durée estimée : ~$it") }
+                            },
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "Quai annoncé généralement ~20 min avant — vérifiez les écrans en gare.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
+                }
+            }
+        }
+
+        roadSummary?.let { r ->
+            if (transport == TransportMode.VOITURE) {
+                item {
+                    Card(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            val modeTag = if (r.isEstimated) "estimé" else "itinéraire"
+                            Text(
+                                text = "Trajet voiture : ${r.depName} -> ${r.arrName}",
+                                style = MaterialTheme.typography.titleSmall
+                            )
+                            Text(
+                                text = "${r.distanceKm} km ($modeTag) • Temps : ${formatDurationHours(r.durationHours)}" +
+                                    (r.arrivalTimeFormatted?.let { " • Arrivée ~ $it" } ?: ""),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = "Essence estimée : ~${r.fuelCostEur.roundToInt()} € • Péage (France) : ~${r.tollCostEur.roundToInt()} €",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = "Pauses conseillées : toutes les 2h (${r.breakCount} pause(s) recommandée(s) sur le trajet).",
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -575,7 +1022,7 @@ fun ValiseMeteoScreen() {
             Card(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = headerInfo,
@@ -586,7 +1033,7 @@ fun ValiseMeteoScreen() {
                         style = MaterialTheme.typography.bodySmall
                     )
                     Text(
-                        text = "Poids total estimé : ${String.format(Locale.FRANCE, "%.2f", totalWeightKg)} kg • Restant à cocher : ${String.format(Locale.FRANCE, "%.2f", remainingWeightKg)} kg",
+                        text = "Poids total : ${String.format(Locale.FRANCE, "%.2f", totalWeightKg)} kg • Restant : ${String.format(Locale.FRANCE, "%.2f", remainingWeightKg)} kg",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     parsedLimitKg?.let { limit ->
@@ -599,6 +1046,39 @@ fun ValiseMeteoScreen() {
                             },
                             style = MaterialTheme.typography.labelLarge
                         )
+                    }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val text = buildShareText(
+                                    headerInfo = headerInfo,
+                                    totalWeightKg = totalWeightKg,
+                                    remainingWeightKg = remainingWeightKg,
+                                    weather = weather,
+                                    roadSummary = roadSummary,
+                                    items = items.toList()
+                                )
+                                val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, text)
+                                }
+                                context.startActivity(Intent.createChooser(sendIntent, "Partager la check-list"))
+                            }
+                        ) {
+                            Text("Partager")
+                        }
+                        if (checkedCount > 0) {
+                            OutlinedButton(
+                                onClick = {
+                                    items.removeAll { it.checked }
+                                }
+                            ) {
+                                Text("Retirer cochés ($checkedCount)")
+                            }
+                        }
                     }
                 }
             }
@@ -689,7 +1169,12 @@ fun ValiseMeteoScreen() {
                     Text(
                         text = formatGramsOrKg(item.weightKg),
                         style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(start = 6.dp)
+                        modifier = Modifier
+                            .padding(start = 6.dp)
+                            .clickable {
+                                editingIndex = index
+                                editingWeightText = String.format(Locale.US, "%.2f", item.weightKg)
+                            }
                     )
                     TextButton(
                         onClick = {
