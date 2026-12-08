@@ -51,6 +51,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import kotlin.math.atan2
 import kotlin.math.cos
@@ -114,8 +116,10 @@ data class FlightSummary(
     val flightNumber: String,
     val depAirport: String,
     val terminalLabel: String,
+    val gateLabel: String?,
     val departureTime: String,
-    val destination: String
+    val destination: String,
+    val sourceLabel: String
 )
 
 data class TrainSummary(
@@ -123,7 +127,9 @@ data class TrainSummary(
     val depStation: String,
     val destination: String,
     val departureTime: String,
-    val estimatedTrainDurationText: String?
+    val platformLabel: String?,
+    val estimatedTrainDurationText: String?,
+    val sourceLabel: String
 )
 
 data class SavedTripState(
@@ -131,6 +137,7 @@ data class SavedTripState(
     val departureCity: String,
     val departureTime: String,
     val transportNumber: String,
+    val rapidApiKey: String,
     val daysText: String,
     val maxWeightKgText: String,
     val setting: TripSetting,
@@ -171,6 +178,7 @@ private fun saveTripState(context: Context, state: SavedTripState) {
         put("departureCity", state.departureCity)
         put("departureTime", state.departureTime)
         put("transportNumber", state.transportNumber)
+        put("rapidApiKey", state.rapidApiKey)
         put("daysText", state.daysText)
         put("maxWeightKgText", state.maxWeightKgText)
         put("setting", state.setting.name)
@@ -193,6 +201,7 @@ private fun loadTripState(context: Context): SavedTripState? {
         val depCity = root.optString("departureCity", "Paris")
         val depTime = root.optString("departureTime", "")
         val trNumber = root.optString("transportNumber", "")
+        val apiKey = root.optString("rapidApiKey", "")
         val days = root.optString("daysText", "5")
         val maxWeight = root.optString("maxWeightKgText", "")
         val setting = runCatching {
@@ -222,6 +231,7 @@ private fun loadTripState(context: Context): SavedTripState? {
             departureCity = depCity,
             departureTime = depTime,
             transportNumber = trNumber,
+            rapidApiKey = apiKey,
             daysText = days,
             maxWeightKgText = maxWeight,
             setting = setting,
@@ -303,9 +313,13 @@ private fun computeArrivalTime(depTimeStr: String, durationHours: Double): Strin
     return String.format(Locale.FRANCE, "%02dh%02d", arrH, arrM)
 }
 
-private fun buildFlightSummary(flightRaw: String, depTime: String, destination: String): FlightSummary? {
+private fun fallbackFlightSummary(
+    flightRaw: String,
+    depTime: String,
+    destination: String,
+    reason: String
+): FlightSummary {
     val code = flightRaw.trim().uppercase(Locale.FRANCE).replace(" ", "")
-    if (code.isBlank() && depTime.isBlank()) return null
     val flightNum = code.ifBlank { "VOL" }
     val (airport, terminal) = when {
         flightNum.startsWith("AF") -> "Paris CDG" to "Terminal 2E (à vérifier)"
@@ -313,34 +327,188 @@ private fun buildFlightSummary(flightRaw: String, depTime: String, destination: 
             "Paris Orly" to "Terminal 1 (à vérifier)"
         else -> "Aéroport de départ" to "Terminal selon billet"
     }
-    val timeLabel = depTime.trim().ifBlank { "Horaire à préciser" }
     return FlightSummary(
         flightNumber = flightNum,
         depAirport = airport,
         terminalLabel = terminal,
-        departureTime = timeLabel,
-        destination = destination.ifBlank { "Destination" }
+        gateLabel = null,
+        departureTime = depTime.trim().ifBlank { "Horaire à préciser" },
+        destination = destination.ifBlank { "Destination" },
+        sourceLabel = "Estimation locale ($reason)"
     )
 }
 
-private fun buildTrainSummary(
+private suspend fun fetchFlightSummary(
+    flightRaw: String,
+    depTime: String,
+    destination: String,
+    rapidApiKey: String
+): FlightSummary? = withContext(Dispatchers.IO) {
+    val cleanCode = flightRaw.trim().uppercase(Locale.FRANCE).replace(" ", "")
+    if (cleanCode.isBlank() && depTime.isBlank()) return@withContext null
+
+    val cleanKey = rapidApiKey.trim()
+    if (cleanCode.isBlank() || cleanKey.isBlank()) {
+        return@withContext fallbackFlightSummary(
+            flightRaw = cleanCode,
+            depTime = depTime,
+            destination = destination,
+            reason = if (cleanKey.isBlank()) "sans clé RapidAPI" else "n° de vol non renseigné"
+        )
+    }
+
+    try {
+        val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+        val url =
+            "https://aerodatabox.p.rapidapi.com/flights/number/${Uri.encode(cleanCode)}/$todayIso?withAircraftImage=false&withLocation=false"
+        val json = httpGetJson(
+            urlStr = url,
+            headers = mapOf(
+                "X-RapidAPI-Key" to cleanKey,
+                "X-RapidAPI-Host" to "aerodatabox.p.rapidapi.com"
+            )
+        )
+        val arr = json.optJSONArray("departures") ?: json.optJSONArray("arrivals")
+        val firstObj = when {
+            json.has("departure") -> json
+            arr != null && arr.length() > 0 -> arr.optJSONObject(0)
+            else -> null
+        } ?: return@withContext fallbackFlightSummary(cleanCode, depTime, destination, "aucun vol trouvé")
+
+        val depBlock = firstObj.optJSONObject("departure")
+        val arrBlock = firstObj.optJSONObject("arrival")
+        val depAirportObj = depBlock?.optJSONObject("airport")
+        val arrAirportObj = arrBlock?.optJSONObject("airport")
+
+        val depAirport = depAirportObj?.optString("iata", "")?.takeIf { it.isNotBlank() }
+            ?: depAirportObj?.optString("name", "")?.takeIf { it.isNotBlank() }
+            ?: "Départ"
+        val arrCity = arrAirportObj?.optString("municipalityName", "")?.takeIf { it.isNotBlank() }
+            ?: arrAirportObj?.optString("name", "")?.takeIf { it.isNotBlank() }
+            ?: destination.ifBlank { "Destination" }
+        val terminal = depBlock?.optString("terminal", "")?.takeIf { it.isNotBlank() }
+            ?: "À confirmer"
+        val gate = depBlock?.optString("gate", "")?.takeIf { it.isNotBlank() }
+        val apiTime = depBlock?.optString("scheduledTimeLocal", "")
+            ?.takeIf { it.length >= 16 }
+            ?.substring(11, 16)
+            ?: depTime.trim().ifBlank { "Horaire à préciser" }
+
+        FlightSummary(
+            flightNumber = cleanCode,
+            depAirport = depAirport,
+            terminalLabel = terminal,
+            gateLabel = gate,
+            departureTime = if (depTime.trim().isNotBlank()) depTime.trim() else apiTime,
+            destination = arrCity,
+            sourceLabel = "AeroDataBox API"
+        )
+    } catch (_: Exception) {
+        fallbackFlightSummary(cleanCode, depTime, destination, "API indisponible")
+    }
+}
+
+private fun fallbackTrainSummary(
+    trainRaw: String,
+    depCity: String,
+    depTime: String,
+    destination: String,
+    roadSummary: RoadSummary?,
+    reason: String
+): TrainSummary {
+    val cleanNum = trainRaw.trim().uppercase(Locale.FRANCE).takeIf { it.isNotBlank() }
+    return TrainSummary(
+        trainNumber = cleanNum,
+        depStation = depCity.trim().ifBlank { "Gare de départ" },
+        destination = destination.ifBlank { "Destination" },
+        departureTime = depTime.trim().ifBlank { "Horaire à préciser" },
+        platformLabel = null,
+        estimatedTrainDurationText = roadSummary?.let { formatDurationHours(it.durationHours * 0.7) },
+        sourceLabel = "Estimation locale ($reason)"
+    )
+}
+
+private suspend fun fetchTrainSummary(
     trainRaw: String,
     depCity: String,
     depTime: String,
     destination: String,
     roadSummary: RoadSummary?
-): TrainSummary {
+): TrainSummary = withContext(Dispatchers.IO) {
     val cleanNum = trainRaw.trim().uppercase(Locale.FRANCE).takeIf { it.isNotBlank() }
-    val station = depCity.trim().ifBlank { "Gare de départ" }
-    val timeLabel = depTime.trim().ifBlank { "Horaire à préciser" }
-    val estTrainDur = roadSummary?.let { formatDurationHours(it.durationHours * 0.7) }
-    return TrainSummary(
-        trainNumber = cleanNum,
-        depStation = station,
-        destination = destination.ifBlank { "Destination" },
-        departureTime = timeLabel,
-        estimatedTrainDurationText = estTrainDur
+    val stationQuery = depCity.trim().ifBlank { "Paris" }
+    val fallback = fallbackTrainSummary(
+        trainRaw = cleanNum ?: "",
+        depCity = stationQuery,
+        depTime = depTime,
+        destination = destination,
+        roadSummary = roadSummary,
+        reason = "données SNCF indisponibles"
     )
+
+    try {
+        val searchUrl = "https://api.trainnomade.fr/v1/stations/search?q=${Uri.encode(stationQuery)}"
+        val stationsJson = httpGetJson(searchUrl)
+        val stationsArr = stationsJson.optJSONArray("stations")
+            ?: stationsJson.optJSONArray("results")
+            ?: JSONArray()
+        if (stationsArr.length() == 0) return@withContext fallback
+
+        val firstStation = stationsArr.optJSONObject(0) ?: return@withContext fallback
+        val uic = firstStation.optString("uic", "").ifBlank { firstStation.optString("id", "") }
+        val stationName = firstStation.optString("name", stationQuery)
+        if (uic.isBlank()) return@withContext fallback
+
+        val depsJson = httpGetJson("https://api.trainnomade.fr/v1/stations/$uic/departures")
+        val depsArr = depsJson.optJSONArray("departures")
+            ?: depsJson.optJSONArray("trains")
+            ?: JSONArray()
+        if (depsArr.length() == 0) {
+            return@withContext fallback.copy(depStation = stationName)
+        }
+
+        val numDigits = cleanNum?.filter { it.isDigit() } ?: ""
+        var matched: JSONObject? = null
+        for (i in 0 until depsArr.length()) {
+            val item = depsArr.optJSONObject(i) ?: continue
+            val candidateNum = item.optString("number", "")
+                .ifBlank { item.optString("trainNumber", "") }
+                .filter { it.isDigit() }
+            if (numDigits.isNotBlank() && candidateNum == numDigits) {
+                matched = item
+                break
+            }
+        }
+        val chosen = matched ?: depsArr.optJSONObject(0) ?: return@withContext fallback.copy(depStation = stationName)
+
+        val foundNumber = chosen.optString("number", "")
+            .ifBlank { chosen.optString("trainNumber", "") }
+            .takeIf { it.isNotBlank() }
+            ?: cleanNum
+        val foundDest = chosen.optString("direction", "")
+            .ifBlank { chosen.optString("destination", "") }
+            .takeIf { it.isNotBlank() }
+            ?: destination.ifBlank { "Destination" }
+        val foundTime = chosen.optString("time", "")
+            .ifBlank { chosen.optString("departureTime", "") }
+            .takeIf { it.isNotBlank() }
+            ?: depTime.trim().ifBlank { "Horaire à préciser" }
+        val foundPlatform = chosen.optString("platform", "")
+            .ifBlank { chosen.optString("track", "") }
+            .takeIf { it.isNotBlank() }
+
+        TrainSummary(
+            trainNumber = foundNumber,
+            depStation = stationName,
+            destination = foundDest,
+            departureTime = if (depTime.trim().isNotBlank()) depTime.trim() else foundTime,
+            platformLabel = foundPlatform,
+            estimatedTrainDurationText = roadSummary?.let { formatDurationHours(it.durationHours * 0.7) },
+            sourceLabel = "Données SNCF (via Train Nomade)"
+        )
+    } catch (_: Exception) {
+        fallback
+    }
 }
 
 private fun buildDefaultItems(days: Int, setting: TripSetting): List<PackingItem> {
@@ -392,11 +560,12 @@ private fun buildDefaultItems(days: Int, setting: TripSetting): List<PackingItem
     return base
 }
 
-private fun httpGetJson(urlStr: String): JSONObject {
+private fun httpGetJson(urlStr: String, headers: Map<String, String> = emptyMap()): JSONObject {
     val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
         connectTimeout = 8000
         readTimeout = 8000
+        headers.forEach { (k, v) -> setRequestProperty(k, v) }
     }
     return try {
         val code = conn.responseCode
@@ -587,6 +756,7 @@ fun ValiseMeteoScreen() {
     var departureCity by remember { mutableStateOf(saved?.departureCity ?: "Paris") }
     var departureTime by remember { mutableStateOf(saved?.departureTime ?: "") }
     var transportNumber by remember { mutableStateOf(saved?.transportNumber ?: "") }
+    var rapidApiKey by remember { mutableStateOf(saved?.rapidApiKey ?: "") }
     var daysText by remember { mutableStateOf(saved?.daysText ?: "5") }
     var maxWeightKgText by remember { mutableStateOf(saved?.maxWeightKgText ?: "") }
     var setting by remember { mutableStateOf(saved?.setting ?: TripSetting.MER) }
@@ -617,7 +787,7 @@ fun ValiseMeteoScreen() {
     val parsedLimitKg = maxWeightKgText.replace(",", ".").toDoubleOrNull()?.takeIf { it > 0.0 }
 
     LaunchedEffect(
-        destination, departureCity, departureTime, transportNumber,
+        destination, departureCity, departureTime, transportNumber, rapidApiKey,
         daysText, maxWeightKgText, setting, transport, headerInfo, items.toList()
     ) {
         saveTripState(
@@ -627,6 +797,7 @@ fun ValiseMeteoScreen() {
                 departureCity = departureCity,
                 departureTime = departureTime,
                 transportNumber = transportNumber,
+                rapidApiKey = rapidApiKey,
                 daysText = daysText,
                 maxWeightKgText = maxWeightKgText,
                 setting = setting,
@@ -819,6 +990,15 @@ fun ValiseMeteoScreen() {
                         }
                     }
                 }
+                if (transport == TransportMode.AVION) {
+                    OutlinedTextField(
+                        value = rapidApiKey,
+                        onValueChange = { rapidApiKey = it },
+                        label = { Text("Clé RapidAPI AeroDataBox (optionnel)") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+                }
             }
         }
 
@@ -848,12 +1028,12 @@ fun ValiseMeteoScreen() {
                             }
                             roadSummary = rRes
                             flightSummary = if (transport == TransportMode.AVION) {
-                                buildFlightSummary(transportNumber, departureTime, wRes.cityName)
+                                fetchFlightSummary(transportNumber, departureTime, wRes.cityName, rapidApiKey)
                             } else {
                                 null
                             }
                             trainSummary = if (transport == TransportMode.TRAIN) {
-                                buildTrainSummary(transportNumber, departureCity, departureTime, wRes.cityName, rRes)
+                                fetchTrainSummary(transportNumber, departureCity, departureTime, wRes.cityName, rRes)
                             } else {
                                 null
                             }
@@ -890,11 +1070,15 @@ fun ValiseMeteoScreen() {
                             style = MaterialTheme.typography.titleSmall
                         )
                         Text(
-                            text = "Terminal : ${f.terminalLabel} • Décollage : ${f.departureTime}",
+                            text = buildString {
+                                append("Terminal : ${f.terminalLabel}")
+                                f.gateLabel?.let { append(" • Porte : $it") }
+                                append(" • Décollage : ${f.departureTime}")
+                            },
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
-                            text = "Porte d'embarquement confirmée sur les écrans (~2h avant le départ).",
+                            text = "Porte d'embarquement confirmée sur les écrans (~2h avant le départ) • ${f.sourceLabel}",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
@@ -917,12 +1101,13 @@ fun ValiseMeteoScreen() {
                         Text(
                             text = buildString {
                                 append("Départ : ${t.departureTime}")
+                                t.platformLabel?.let { append(" • Quai : $it") }
                                 t.estimatedTrainDurationText?.let { append(" • Durée estimée : ~$it") }
                             },
                             style = MaterialTheme.typography.bodyMedium
                         )
                         Text(
-                            text = "Quai annoncé généralement ~20 min avant — vérifiez les écrans en gare.",
+                            text = "Quai annoncé généralement ~20 min avant — vérifiez les écrans en gare • ${t.sourceLabel}",
                             style = MaterialTheme.typography.bodySmall
                         )
                     }
