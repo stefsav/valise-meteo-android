@@ -57,6 +57,12 @@ enum class TripSetting(val label: String) {
     VILLE("Ville")
 }
 
+enum class TransportMode(val label: String, val tip: String) {
+    AVION("Avion", "Vérifiez les limites cabine/soute et le terminal avant le départ."),
+    TRAIN("Train", "Quai annoncé généralement ~20 min avant — billet + pièce d'identité."),
+    VOITURE("Voiture", "Coffre flexible — prévoyez une pause toutes les 2 heures.")
+}
+
 data class PackingItem(
     val name: String,
     val weightKg: Double,
@@ -80,6 +86,7 @@ data class SavedTripState(
     val destination: String,
     val daysText: String,
     val setting: TripSetting,
+    val transport: TransportMode,
     val headerInfo: String,
     val items: List<PackingItem>
 )
@@ -115,6 +122,7 @@ private fun saveTripState(context: Context, state: SavedTripState) {
         put("destination", state.destination)
         put("daysText", state.daysText)
         put("setting", state.setting.name)
+        put("transport", state.transport.name)
         put("headerInfo", state.headerInfo)
         put("items", arr)
     }
@@ -131,9 +139,13 @@ private fun loadTripState(context: Context): SavedTripState? {
         val root = JSONObject(raw)
         val dest = root.optString("destination", "Nice")
         val days = root.optString("daysText", "5")
-        val settingName = root.optString("setting", TripSetting.MER.name)
-        val setting = runCatching { TripSetting.valueOf(settingName) }.getOrDefault(TripSetting.MER)
-        val header = root.optString("headerInfo", "$days jour(s) à $dest • ${setting.label}")
+        val setting = runCatching {
+            TripSetting.valueOf(root.optString("setting", TripSetting.MER.name))
+        }.getOrDefault(TripSetting.MER)
+        val transport = runCatching {
+            TransportMode.valueOf(root.optString("transport", TransportMode.TRAIN.name))
+        }.getOrDefault(TransportMode.TRAIN)
+        val header = root.optString("headerInfo", "$days jour(s) à $dest • ${setting.label} • ${transport.label}")
         val arr = root.optJSONArray("items") ?: return null
         val loadedItems = mutableListOf<PackingItem>()
         for (i in 0 until arr.length()) {
@@ -149,7 +161,7 @@ private fun loadTripState(context: Context): SavedTripState? {
                 )
             }
         }
-        if (loadedItems.isEmpty()) null else SavedTripState(dest, days, setting, header, loadedItems)
+        if (loadedItems.isEmpty()) null else SavedTripState(dest, days, setting, transport, header, loadedItems)
     } catch (_: Exception) {
         null
     }
@@ -333,9 +345,12 @@ fun ValiseMeteoScreen() {
     var destination by remember { mutableStateOf(saved?.destination ?: "Nice") }
     var daysText by remember { mutableStateOf(saved?.daysText ?: "5") }
     var setting by remember { mutableStateOf(saved?.setting ?: TripSetting.MER) }
+    var transport by remember { mutableStateOf(saved?.transport ?: TransportMode.TRAIN) }
     var newItemName by remember { mutableStateOf("") }
     var newItemWeightKgText by remember { mutableStateOf("") }
-    var headerInfo by remember { mutableStateOf(saved?.headerInfo ?: "5 jour(s) à Nice • Mer / Plage") }
+    var headerInfo by remember {
+        mutableStateOf(saved?.headerInfo ?: "5 jour(s) à Nice • Mer / Plage • Train")
+    }
     var weather by remember { mutableStateOf<WeatherResult?>(null) }
     var isLoadingWeather by remember { mutableStateOf(false) }
 
@@ -349,13 +364,14 @@ fun ValiseMeteoScreen() {
     val totalWeightKg = items.sumOf { it.weightKg }
     val remainingWeightKg = items.filterNot { it.checked }.sumOf { it.weightKg }
 
-    LaunchedEffect(destination, daysText, setting, headerInfo, items.toList()) {
+    LaunchedEffect(destination, daysText, setting, transport, headerInfo, items.toList()) {
         saveTripState(
             context = context,
             state = SavedTripState(
                 destination = destination,
                 daysText = daysText,
                 setting = setting,
+                transport = transport,
                 headerInfo = headerInfo,
                 items = items.toList()
             )
@@ -423,6 +439,25 @@ fun ValiseMeteoScreen() {
         }
 
         item {
+            Text(
+                text = "Mode de transport",
+                style = MaterialTheme.typography.labelLarge
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                TransportMode.entries.forEach { mode ->
+                    FilterChip(
+                        selected = transport == mode,
+                        onClick = { transport = mode },
+                        label = { Text(mode.label) }
+                    )
+                }
+            }
+        }
+
+        item {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -432,7 +467,7 @@ fun ValiseMeteoScreen() {
                         val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
                         daysText = d.toString()
                         val destLabel = destination.trim().ifBlank { "Destination" }
-                        headerInfo = "$d jour(s) à $destLabel • ${setting.label}"
+                        headerInfo = "$d jour(s) à $destLabel • ${setting.label} • ${transport.label}"
                         items.clear()
                         items.addAll(buildDefaultItems(d, setting))
 
@@ -456,6 +491,34 @@ fun ValiseMeteoScreen() {
                     }
                 ) {
                     Text("Réinitialiser")
+                }
+            }
+        }
+
+        if (setting == TripSetting.RANDONNEE || setting == TripSetting.MONTAGNE) {
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Conseils Randonnée & Montagne",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        Text(
+                            text = "• Sac conseillé : 8–12 kg max (6–8 kg sans bivouac).",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = "• Hydratation : 1,5 L mini + points d'eau / filtration.",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                        Text(
+                            text = "• Altitude : ~-6 °C par 1 000 m, départ matinal conseillé (risque d'orages l'après-midi).",
+                            style = MaterialTheme.typography.bodySmall
+                        )
+                    }
                 }
             }
         }
@@ -497,6 +560,10 @@ fun ValiseMeteoScreen() {
                     Text(
                         text = headerInfo,
                         style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        text = transport.tip,
+                        style = MaterialTheme.typography.bodySmall
                     )
                     Text(
                         text = "Poids total estimé : ${String.format(Locale.FRANCE, "%.2f", totalWeightKg)} kg • Restant à cocher : ${String.format(Locale.FRANCE, "%.2f", remainingWeightKg)} kg",
