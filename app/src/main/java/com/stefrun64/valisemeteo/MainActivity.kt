@@ -1,5 +1,6 @@
 package com.stefrun64.valisemeteo
 
+import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -29,13 +30,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 import java.util.Locale
+import kotlin.math.roundToInt
 
 enum class TripSetting(val label: String) {
     RANDONNEE("Randonnée / Trek"),
@@ -48,6 +57,19 @@ data class PackingItem(
     val name: String,
     val weightKg: Double,
     val checked: Boolean = false
+)
+
+data class DailyForecast(
+    val date: String,
+    val tMin: Int,
+    val tMax: Int
+)
+
+data class WeatherResult(
+    val cityName: String,
+    val days: List<DailyForecast>,
+    val fromApi: Boolean,
+    val note: String? = null
 )
 
 class MainActivity : ComponentActivity() {
@@ -147,15 +169,102 @@ private fun buildDefaultItems(days: Int, setting: TripSetting): List<PackingItem
     return base
 }
 
+private fun httpGetJson(urlStr: String): JSONObject {
+    val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+        requestMethod = "GET"
+        connectTimeout = 8000
+        readTimeout = 8000
+    }
+    return try {
+        val code = conn.responseCode
+        if (code !in 200..299) {
+            throw IllegalStateException("HTTP $code")
+        }
+        val body = conn.inputStream.bufferedReader().use { it.readText() }
+        JSONObject(body)
+    } finally {
+        conn.disconnect()
+    }
+}
+
+private fun fallbackForecast(city: String, days: Int, reason: String): WeatherResult {
+    val count = days.coerceIn(1, 7)
+    val baseMax = when (detectSetting(city)) {
+        TripSetting.MONTAGNE, TripSetting.RANDONNEE -> 14
+        TripSetting.MER -> 20
+        else -> 16
+    }
+    val list = (0 until count).map { idx ->
+        val max = baseMax + (idx % 2)
+        val min = max - 7
+        DailyForecast(date = "Jour ${idx + 1}", tMin = min, tMax = max)
+    }
+    return WeatherResult(
+        cityName = city.ifBlank { "Destination" },
+        days = list,
+        fromApi = false,
+        note = "Estimation locale ($reason)"
+    )
+}
+
+private suspend fun fetchOpenMeteo(city: String, days: Int): WeatherResult = withContext(Dispatchers.IO) {
+    val cleanCity = city.trim().ifBlank { "Paris" }
+    try {
+        val encoded = Uri.encode(cleanCity)
+        val geoJson = httpGetJson("https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=1&language=fr&format=json")
+        val results = geoJson.optJSONArray("results")
+        if (results == null || results.length() == 0) {
+            return@withContext fallbackForecast(cleanCity, days, "ville introuvable")
+        }
+        val first = results.getJSONObject(0)
+        val lat = first.getDouble("latitude")
+        val lon = first.getDouble("longitude")
+        val resolvedName = first.optString("name", cleanCity)
+
+        val forecastJson = httpGetJson(
+            "https://api.open-meteo.com/v1/forecast?latitude=$lat&longitude=$lon&daily=temperature_2m_max,temperature_2m_min&timezone=auto"
+        )
+        val daily = forecastJson.optJSONObject("daily")
+        val times = daily?.optJSONArray("time")
+        val maxArr = daily?.optJSONArray("temperature_2m_max")
+        val minArr = daily?.optJSONArray("temperature_2m_min")
+
+        if (times == null || maxArr == null || minArr == null || times.length() == 0) {
+            return@withContext fallbackForecast(resolvedName, days, "données vides")
+        }
+
+        val limit = minOf(days.coerceIn(1, 7), times.length())
+        val forecasts = (0 until limit).map { i ->
+            DailyForecast(
+                date = times.optString(i, "J${i + 1}"),
+                tMin = minArr.optDouble(i, 10.0).roundToInt(),
+                tMax = maxArr.optDouble(i, 18.0).roundToInt()
+            )
+        }
+
+        WeatherResult(
+            cityName = resolvedName,
+            days = forecasts,
+            fromApi = true,
+            note = null
+        )
+    } catch (_: Exception) {
+        fallbackForecast(cleanCity, days, "hors-ligne ou réseau indisponible")
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ValiseMeteoScreen() {
+    val scope = rememberCoroutineScope()
     var destination by remember { mutableStateOf("Nice") }
     var daysText by remember { mutableStateOf("5") }
     var setting by remember { mutableStateOf(TripSetting.MER) }
     var newItemName by remember { mutableStateOf("") }
     var newItemWeightKgText by remember { mutableStateOf("") }
     var headerInfo by remember { mutableStateOf("5 jour(s) à Nice • Mer / Plage") }
+    var weather by remember { mutableStateOf<WeatherResult?>(null) }
+    var isLoadingWeather by remember { mutableStateOf(false) }
 
     val items = remember {
         mutableStateListOf<PackingItem>().apply {
@@ -236,10 +345,45 @@ fun ValiseMeteoScreen() {
                     headerInfo = "$d jour(s) à $destLabel • ${setting.label}"
                     items.clear()
                     items.addAll(buildDefaultItems(d, setting))
+
+                    isLoadingWeather = true
+                    scope.launch {
+                        weather = fetchOpenMeteo(destLabel, d)
+                        isLoadingWeather = false
+                    }
                 },
+                enabled = !isLoadingWeather,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text("Générer la check-list")
+                Text(if (isLoadingWeather) "Chargement météo..." else "Générer la check-list & météo")
+            }
+        }
+
+        weather?.let { w ->
+            item {
+                Card(modifier = Modifier.fillMaxWidth()) {
+                    Column(
+                        modifier = Modifier.padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = if (w.fromApi) "Météo Open-Meteo — ${w.cityName}" else "Météo — ${w.cityName}",
+                            style = MaterialTheme.typography.titleSmall
+                        )
+                        w.note?.let { noteText ->
+                            Text(
+                                text = noteText,
+                                style = MaterialTheme.typography.bodySmall
+                            )
+                        }
+                        w.days.forEach { day ->
+                            Text(
+                                text = "${day.date} : ${day.tMin}°C min / ${day.tMax}°C max",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                    }
+                }
             }
         }
 
