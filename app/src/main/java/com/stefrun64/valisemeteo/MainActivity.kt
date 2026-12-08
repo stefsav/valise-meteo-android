@@ -26,6 +26,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -85,6 +86,7 @@ data class WeatherResult(
 data class SavedTripState(
     val destination: String,
     val daysText: String,
+    val maxWeightKgText: String,
     val setting: TripSetting,
     val transport: TransportMode,
     val headerInfo: String,
@@ -121,6 +123,7 @@ private fun saveTripState(context: Context, state: SavedTripState) {
     val root = JSONObject().apply {
         put("destination", state.destination)
         put("daysText", state.daysText)
+        put("maxWeightKgText", state.maxWeightKgText)
         put("setting", state.setting.name)
         put("transport", state.transport.name)
         put("headerInfo", state.headerInfo)
@@ -139,6 +142,7 @@ private fun loadTripState(context: Context): SavedTripState? {
         val root = JSONObject(raw)
         val dest = root.optString("destination", "Nice")
         val days = root.optString("daysText", "5")
+        val maxWeight = root.optString("maxWeightKgText", "")
         val setting = runCatching {
             TripSetting.valueOf(root.optString("setting", TripSetting.MER.name))
         }.getOrDefault(TripSetting.MER)
@@ -161,7 +165,7 @@ private fun loadTripState(context: Context): SavedTripState? {
                 )
             }
         }
-        if (loadedItems.isEmpty()) null else SavedTripState(dest, days, setting, transport, header, loadedItems)
+        if (loadedItems.isEmpty()) null else SavedTripState(dest, days, maxWeight, setting, transport, header, loadedItems)
     } catch (_: Exception) {
         null
     }
@@ -344,6 +348,7 @@ fun ValiseMeteoScreen() {
 
     var destination by remember { mutableStateOf(saved?.destination ?: "Nice") }
     var daysText by remember { mutableStateOf(saved?.daysText ?: "5") }
+    var maxWeightKgText by remember { mutableStateOf(saved?.maxWeightKgText ?: "") }
     var setting by remember { mutableStateOf(saved?.setting ?: TripSetting.MER) }
     var transport by remember { mutableStateOf(saved?.transport ?: TransportMode.TRAIN) }
     var newItemName by remember { mutableStateOf("") }
@@ -363,13 +368,15 @@ fun ValiseMeteoScreen() {
     val checkedCount = items.count { it.checked }
     val totalWeightKg = items.sumOf { it.weightKg }
     val remainingWeightKg = items.filterNot { it.checked }.sumOf { it.weightKg }
+    val parsedLimitKg = maxWeightKgText.replace(",", ".").toDoubleOrNull()?.takeIf { it > 0.0 }
 
-    LaunchedEffect(destination, daysText, setting, transport, headerInfo, items.toList()) {
+    LaunchedEffect(destination, daysText, maxWeightKgText, setting, transport, headerInfo, items.toList()) {
         saveTripState(
             context = context,
             state = SavedTripState(
                 destination = destination,
                 daysText = daysText,
+                maxWeightKgText = maxWeightKgText,
                 setting = setting,
                 transport = transport,
                 headerInfo = headerInfo,
@@ -409,14 +416,27 @@ fun ValiseMeteoScreen() {
         }
 
         item {
-            OutlinedTextField(
-                value = daysText,
-                onValueChange = { daysText = it.filter { ch -> ch.isDigit() } },
-                label = { Text("Nombre de jours") },
+            Row(
                 modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-            )
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                OutlinedTextField(
+                    value = daysText,
+                    onValueChange = { daysText = it.filter { ch -> ch.isDigit() } },
+                    label = { Text("Nombre de jours") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                )
+                OutlinedTextField(
+                    value = maxWeightKgText,
+                    onValueChange = { maxWeightKgText = it },
+                    label = { Text("Limite kg (opt.)") },
+                    modifier = Modifier.weight(1f),
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                )
+            }
         }
 
         item {
@@ -569,6 +589,17 @@ fun ValiseMeteoScreen() {
                         text = "Poids total estimé : ${String.format(Locale.FRANCE, "%.2f", totalWeightKg)} kg • Restant à cocher : ${String.format(Locale.FRANCE, "%.2f", remainingWeightKg)} kg",
                         style = MaterialTheme.typography.bodyMedium
                     )
+                    parsedLimitKg?.let { limit ->
+                        val over = totalWeightKg > limit
+                        Text(
+                            text = if (over) {
+                                "Dépasse la limite de ${String.format(Locale.FRANCE, "%.1f", limit)} kg (+${String.format(Locale.FRANCE, "%.2f", totalWeightKg - limit)} kg)"
+                            } else {
+                                "Dans la limite de ${String.format(Locale.FRANCE, "%.1f", limit)} kg"
+                            },
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
                 }
             }
         }
@@ -634,7 +665,7 @@ fun ValiseMeteoScreen() {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -658,8 +689,17 @@ fun ValiseMeteoScreen() {
                     Text(
                         text = formatGramsOrKg(item.weightKg),
                         style = MaterialTheme.typography.labelLarge,
-                        modifier = Modifier.padding(start = 8.dp, end = 6.dp)
+                        modifier = Modifier.padding(start = 6.dp)
                     )
+                    TextButton(
+                        onClick = {
+                            if (index in items.indices) {
+                                items.removeAt(index)
+                            }
+                        }
+                    ) {
+                        Text("×")
+                    }
                 }
             }
         }
