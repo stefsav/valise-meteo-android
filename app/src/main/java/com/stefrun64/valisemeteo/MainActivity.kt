@@ -11,8 +11,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.Checkbox
@@ -30,8 +32,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import java.util.Locale
 
 enum class TripSetting(val label: String) {
     RANDONNEE("Randonnée / Trek"),
@@ -42,6 +46,7 @@ enum class TripSetting(val label: String) {
 
 data class PackingItem(
     val name: String,
+    val weightKg: Double,
     val checked: Boolean = false
 )
 
@@ -69,45 +74,73 @@ private fun detectSetting(destination: String): TripSetting? {
     }
 }
 
+private fun estimateItemWeightKg(name: String): Double {
+    val q = name.lowercase()
+    return when {
+        listOf("tente", "duvet", "sac de couchage").any { q.contains(it) } -> 1.20
+        listOf("chaussure", "rando", "basket", "sandale", "tong").any { q.contains(it) } -> 0.70
+        listOf("veste", "gore-tex", "polaire", "doudoune", "manteau", "pull").any { q.contains(it) } -> 0.45
+        listOf("serviette", "trousse", "toilette", "solaire", "popote", "réchaud", "rechaud").any { q.contains(it) } -> 0.30
+        listOf("chargeur", "batterie", "téléphone", "telephone", "gourde", "poche à eau", "frontale").any { q.contains(it) } -> 0.25
+        listOf("maillot", "t-shirt", "tee-shirt", "haut", "short", "pantalon").any { q.contains(it) } -> 0.20
+        listOf("chaussette", "sous-vêtement", "sous-vetement", "lunette", "casquette", "buff").any { q.contains(it) } -> 0.08
+        listOf("identité", "identite", "papier", "paiement", "carte").any { q.contains(it) } -> 0.10
+        else -> 0.20
+    }
+}
+
+private fun formatGramsOrKg(weightKg: Double): String {
+    val grams = (weightKg * 1000).toInt()
+    return if (grams >= 1000) {
+        String.format(Locale.FRANCE, "%.1f kg", weightKg)
+    } else {
+        "$grams g"
+    }
+}
+
 private fun buildDefaultItems(days: Int, setting: TripSetting): List<PackingItem> {
     val d = days.coerceAtLeast(1)
+    val underwearCount = d + 1
+    val socksCount = d
+    val topsCount = (d * 0.8).toInt().coerceAtLeast(1)
+
     val base = mutableListOf(
-        PackingItem("Pièce d'identité & moyens de paiement"),
-        PackingItem("Téléphone + chargeur / batterie externe"),
-        PackingItem("Sous-vêtements x${d + 1}"),
-        PackingItem("Chaussettes x$d"),
-        PackingItem("T-shirts / hauts x${(d * 0.8).toInt().coerceAtLeast(1)}"),
-        PackingItem("Trousse de toilette de base")
+        PackingItem("Pièce d'identité & moyens de paiement", 0.10),
+        PackingItem("Téléphone + chargeur / batterie externe", 0.35),
+        PackingItem("Sous-vêtements x$underwearCount", underwearCount * 0.05),
+        PackingItem("Chaussettes x$socksCount", socksCount * 0.04),
+        PackingItem("T-shirts / hauts x$topsCount", topsCount * 0.15),
+        PackingItem("Trousse de toilette de base", 0.30)
     )
 
     when (setting) {
         TripSetting.RANDONNEE -> {
             base += listOf(
-                PackingItem("Chaussures de marche / rando"),
-                PackingItem("Veste imperméable / coupe-vent"),
-                PackingItem("Gourde / poche à eau"),
-                PackingItem("Lampe frontale + trousse de secours")
+                PackingItem("Chaussures de marche / rando", 0.80),
+                PackingItem("Veste imperméable / coupe-vent", 0.40),
+                PackingItem("Gourde / poche à eau", 0.20),
+                PackingItem("Lampe frontale + trousse de secours", 0.35)
             )
         }
         TripSetting.MER -> {
             base += listOf(
-                PackingItem("Maillot de bain & serviette"),
-                PackingItem("Sandales / tongs"),
-                PackingItem("Crème solaire & lunettes de soleil")
+                PackingItem("Maillot de bain & serviette", 0.45),
+                PackingItem("Sandales / tongs", 0.30),
+                PackingItem("Crème solaire & lunettes de soleil", 0.30)
             )
         }
         TripSetting.MONTAGNE -> {
             base += listOf(
-                PackingItem("Polaire / couche chaude"),
-                PackingItem("Veste imperméable / respirante"),
-                PackingItem("Chaussures adaptées au terrain")
+                PackingItem("Polaire / couche chaude", 0.45),
+                PackingItem("Veste imperméable / respirante", 0.45),
+                PackingItem("Chaussures adaptées au terrain", 0.80)
             )
         }
         TripSetting.VILLE -> {
             base += listOf(
-                PackingItem("Chaussures de marche confortables"),
-                PackingItem("Veste légère ou imperméable"),
-                PackingItem("Petit sac à la journée")
+                PackingItem("Chaussures de marche confortables", 0.70),
+                PackingItem("Veste légère ou imperméable", 0.40),
+                PackingItem("Petit sac à la journée", 0.35)
             )
         }
     }
@@ -121,6 +154,7 @@ fun ValiseMeteoScreen() {
     var daysText by remember { mutableStateOf("5") }
     var setting by remember { mutableStateOf(TripSetting.MER) }
     var newItemName by remember { mutableStateOf("") }
+    var newItemWeightKgText by remember { mutableStateOf("") }
     var headerInfo by remember { mutableStateOf("5 jour(s) à Nice • Mer / Plage") }
 
     val items = remember {
@@ -130,6 +164,8 @@ fun ValiseMeteoScreen() {
     }
 
     val checkedCount = items.count { it.checked }
+    val totalWeightKg = items.sumOf { it.weightKg }
+    val remainingWeightKg = items.filterNot { it.checked }.sumOf { it.weightKg }
 
     LazyColumn(
         modifier = Modifier
@@ -167,7 +203,8 @@ fun ValiseMeteoScreen() {
                 onValueChange = { daysText = it.filter { ch -> ch.isDigit() } },
                 label = { Text("Nombre de jours") },
                 modifier = Modifier.fillMaxWidth(),
-                singleLine = true
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
             )
         }
 
@@ -208,37 +245,74 @@ fun ValiseMeteoScreen() {
 
         item {
             Card(modifier = Modifier.fillMaxWidth()) {
-                Text(
-                    text = headerInfo,
+                Column(
                     modifier = Modifier.padding(12.dp),
-                    style = MaterialTheme.typography.titleSmall
-                )
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = headerInfo,
+                        style = MaterialTheme.typography.titleSmall
+                    )
+                    Text(
+                        text = "Poids total estimé : ${String.format(Locale.FRANCE, "%.2f", totalWeightKg)} kg • Restant à cocher : ${String.format(Locale.FRANCE, "%.2f", remainingWeightKg)} kg",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                }
             }
         }
 
         item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedTextField(
-                    value = newItemName,
-                    onValueChange = { newItemName = it },
-                    label = { Text("Ajouter un article") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true
-                )
-                OutlinedButton(
-                    onClick = {
-                        val trimmed = newItemName.trim()
-                        if (trimmed.isNotEmpty()) {
-                            items.add(PackingItem(name = trimmed, checked = false))
-                            newItemName = ""
-                        }
-                    }
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("+")
+                    OutlinedTextField(
+                        value = newItemName,
+                        onValueChange = { newItemName = it },
+                        label = { Text("Ajouter un article") },
+                        modifier = Modifier.weight(1f),
+                        singleLine = true
+                    )
+                    OutlinedTextField(
+                        value = newItemWeightKgText,
+                        onValueChange = { newItemWeightKgText = it },
+                        label = { Text("kg") },
+                        modifier = Modifier.width(82.dp),
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                    )
+                    OutlinedButton(
+                        onClick = {
+                            val trimmed = newItemName.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val parsedKg = newItemWeightKgText.replace(",", ".").toDoubleOrNull()
+                                val finalWeight = if (parsedKg != null && parsedKg > 0.0) {
+                                    parsedKg
+                                } else {
+                                    estimateItemWeightKg(trimmed)
+                                }
+                                items.add(PackingItem(name = trimmed, weightKg = finalWeight, checked = false))
+                                newItemName = ""
+                                newItemWeightKgText = ""
+                            }
+                        }
+                    ) {
+                        Text("+")
+                    }
+                }
+                if (newItemName.trim().length >= 2) {
+                    val parsedKg = newItemWeightKgText.replace(",", ".").toDoubleOrNull()
+                    val previewKg = if (parsedKg != null && parsedKg > 0.0) {
+                        parsedKg
+                    } else {
+                        estimateItemWeightKg(newItemName.trim())
+                    }
+                    Text(
+                        text = "Estimation : ~${formatGramsOrKg(previewKg)} (${String.format(Locale.FRANCE, "%.2f", previewKg)} kg)",
+                        style = MaterialTheme.typography.bodySmall
+                    )
                 }
             }
         }
@@ -249,19 +323,30 @@ fun ValiseMeteoScreen() {
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Checkbox(
-                        checked = item.checked,
-                        onCheckedChange = { isChecked ->
-                            items[index] = item.copy(checked = isChecked)
-                        }
-                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Checkbox(
+                            checked = item.checked,
+                            onCheckedChange = { isChecked ->
+                                items[index] = item.copy(checked = isChecked)
+                            }
+                        )
+                        Text(
+                            text = item.name,
+                            style = MaterialTheme.typography.bodyLarge,
+                            textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None,
+                            modifier = Modifier.padding(start = 8.dp)
+                        )
+                    }
                     Text(
-                        text = item.name,
-                        style = MaterialTheme.typography.bodyLarge,
-                        textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None,
-                        modifier = Modifier.padding(start = 8.dp)
+                        text = formatGramsOrKg(item.weightKg),
+                        style = MaterialTheme.typography.labelLarge,
+                        modifier = Modifier.padding(start = 8.dp, end = 6.dp)
                     )
                 }
             }
