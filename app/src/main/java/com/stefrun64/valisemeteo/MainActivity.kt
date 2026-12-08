@@ -1,5 +1,6 @@
 package com.stefrun64.valisemeteo
 
+import android.content.Context
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -26,6 +27,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -34,12 +36,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -72,6 +76,14 @@ data class WeatherResult(
     val note: String? = null
 )
 
+data class SavedTripState(
+    val destination: String,
+    val daysText: String,
+    val setting: TripSetting,
+    val headerInfo: String,
+    val items: List<PackingItem>
+)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -82,6 +94,64 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+}
+
+private const val PREFS_NAME = "valise_meteo_prefs"
+private const val KEY_STATE_JSON = "saved_state_json"
+
+private fun saveTripState(context: Context, state: SavedTripState) {
+    val arr = JSONArray()
+    state.items.forEach { item ->
+        arr.put(
+            JSONObject().apply {
+                put("name", item.name)
+                put("weightKg", item.weightKg)
+                put("checked", item.checked)
+            }
+        )
+    }
+    val root = JSONObject().apply {
+        put("destination", state.destination)
+        put("daysText", state.daysText)
+        put("setting", state.setting.name)
+        put("headerInfo", state.headerInfo)
+        put("items", arr)
+    }
+    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .edit()
+        .putString(KEY_STATE_JSON, root.toString())
+        .apply()
+}
+
+private fun loadTripState(context: Context): SavedTripState? {
+    val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        .getString(KEY_STATE_JSON, null) ?: return null
+    return try {
+        val root = JSONObject(raw)
+        val dest = root.optString("destination", "Nice")
+        val days = root.optString("daysText", "5")
+        val settingName = root.optString("setting", TripSetting.MER.name)
+        val setting = runCatching { TripSetting.valueOf(settingName) }.getOrDefault(TripSetting.MER)
+        val header = root.optString("headerInfo", "$days jour(s) à $dest • ${setting.label}")
+        val arr = root.optJSONArray("items") ?: return null
+        val loadedItems = mutableListOf<PackingItem>()
+        for (i in 0 until arr.length()) {
+            val obj = arr.optJSONObject(i) ?: continue
+            val name = obj.optString("name", "")
+            if (name.isNotBlank()) {
+                loadedItems.add(
+                    PackingItem(
+                        name = name,
+                        weightKg = obj.optDouble("weightKg", 0.2),
+                        checked = obj.optBoolean("checked", false)
+                    )
+                )
+            }
+        }
+        if (loadedItems.isEmpty()) null else SavedTripState(dest, days, setting, header, loadedItems)
+    } catch (_: Exception) {
+        null
     }
 }
 
@@ -256,25 +326,41 @@ private suspend fun fetchOpenMeteo(city: String, days: Int): WeatherResult = wit
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ValiseMeteoScreen() {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var destination by remember { mutableStateOf("Nice") }
-    var daysText by remember { mutableStateOf("5") }
-    var setting by remember { mutableStateOf(TripSetting.MER) }
+    val saved = remember { loadTripState(context) }
+
+    var destination by remember { mutableStateOf(saved?.destination ?: "Nice") }
+    var daysText by remember { mutableStateOf(saved?.daysText ?: "5") }
+    var setting by remember { mutableStateOf(saved?.setting ?: TripSetting.MER) }
     var newItemName by remember { mutableStateOf("") }
     var newItemWeightKgText by remember { mutableStateOf("") }
-    var headerInfo by remember { mutableStateOf("5 jour(s) à Nice • Mer / Plage") }
+    var headerInfo by remember { mutableStateOf(saved?.headerInfo ?: "5 jour(s) à Nice • Mer / Plage") }
     var weather by remember { mutableStateOf<WeatherResult?>(null) }
     var isLoadingWeather by remember { mutableStateOf(false) }
 
     val items = remember {
         mutableStateListOf<PackingItem>().apply {
-            addAll(buildDefaultItems(5, TripSetting.MER))
+            addAll(saved?.items ?: buildDefaultItems(5, TripSetting.MER))
         }
     }
 
     val checkedCount = items.count { it.checked }
     val totalWeightKg = items.sumOf { it.weightKg }
     val remainingWeightKg = items.filterNot { it.checked }.sumOf { it.weightKg }
+
+    LaunchedEffect(destination, daysText, setting, headerInfo, items.toList()) {
+        saveTripState(
+            context = context,
+            state = SavedTripState(
+                destination = destination,
+                daysText = daysText,
+                setting = setting,
+                headerInfo = headerInfo,
+                items = items.toList()
+            )
+        )
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -288,7 +374,7 @@ fun ValiseMeteoScreen() {
                 style = MaterialTheme.typography.headlineMedium
             )
             Text(
-                text = "Check-list interactive • $checkedCount/${items.size} cochés",
+                text = "Check-list interactive • $checkedCount/${items.size} cochés • Sauvegarde auto",
                 style = MaterialTheme.typography.bodyMedium
             )
         }
@@ -337,25 +423,40 @@ fun ValiseMeteoScreen() {
         }
 
         item {
-            Button(
-                onClick = {
-                    val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
-                    daysText = d.toString()
-                    val destLabel = destination.trim().ifBlank { "Destination" }
-                    headerInfo = "$d jour(s) à $destLabel • ${setting.label}"
-                    items.clear()
-                    items.addAll(buildDefaultItems(d, setting))
-
-                    isLoadingWeather = true
-                    scope.launch {
-                        weather = fetchOpenMeteo(destLabel, d)
-                        isLoadingWeather = false
-                    }
-                },
-                enabled = !isLoadingWeather,
-                modifier = Modifier.fillMaxWidth()
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Text(if (isLoadingWeather) "Chargement météo..." else "Générer la check-list & météo")
+                Button(
+                    onClick = {
+                        val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                        daysText = d.toString()
+                        val destLabel = destination.trim().ifBlank { "Destination" }
+                        headerInfo = "$d jour(s) à $destLabel • ${setting.label}"
+                        items.clear()
+                        items.addAll(buildDefaultItems(d, setting))
+
+                        isLoadingWeather = true
+                        scope.launch {
+                            weather = fetchOpenMeteo(destLabel, d)
+                            isLoadingWeather = false
+                        }
+                    },
+                    enabled = !isLoadingWeather,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Text(if (isLoadingWeather) "Chargement météo..." else "Générer la check-list & météo")
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                        items.clear()
+                        items.addAll(buildDefaultItems(d, setting))
+                    }
+                ) {
+                    Text("Réinitialiser")
+                }
             }
         }
 
