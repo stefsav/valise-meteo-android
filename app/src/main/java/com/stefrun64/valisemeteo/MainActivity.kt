@@ -1,6 +1,8 @@
 package com.stefrun64.valisemeteo
 
 import android.Manifest
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -14,6 +16,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -71,8 +74,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.TimeUnit
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
@@ -153,6 +159,8 @@ data class WeatherResult(
 data class GeoPoint(
     val name: String,
     val country: String,
+    val countryCode: String,
+    val population: Int,
     val lat: Double,
     val lon: Double
 )
@@ -371,6 +379,68 @@ private fun loadActiveState(context: Context): ActiveAppState? {
     }
 }
 
+private fun openDatePicker(
+    context: Context,
+    currentValue: String,
+    onDateSelected: (String) -> Unit
+) {
+    val cal = Calendar.getInstance()
+    val sdf = SimpleDateFormat("dd/MM/yyyy", Locale.FRANCE)
+    runCatching {
+        if (currentValue.isNotBlank()) {
+            sdf.parse(currentValue.trim())?.let { cal.time = it }
+        }
+    }
+    DatePickerDialog(
+        context,
+        { _, year, month, dayOfMonth ->
+            val chosen = Calendar.getInstance().apply {
+                set(Calendar.YEAR, year)
+                set(Calendar.MONTH, month)
+                set(Calendar.DAY_OF_MONTH, dayOfMonth)
+            }
+            onDateSelected(sdf.format(chosen.time))
+        },
+        cal.get(Calendar.YEAR),
+        cal.get(Calendar.MONTH),
+        cal.get(Calendar.DAY_OF_MONTH)
+    ).show()
+}
+
+private fun openTimePicker(
+    context: Context,
+    currentValue: String,
+    onTimeSelected: (String) -> Unit
+) {
+    val cal = Calendar.getInstance()
+    val parts = currentValue.trim().replace("h", ":").split(":")
+    val initHour = parts.getOrNull(0)?.toIntOrNull()?.takeIf { it in 0..23 } ?: cal.get(Calendar.HOUR_OF_DAY)
+    val initMin = parts.getOrNull(1)?.toIntOrNull()?.takeIf { it in 0..59 } ?: cal.get(Calendar.MINUTE)
+
+    TimePickerDialog(
+        context,
+        { _, hourOfDay, minute ->
+            onTimeSelected(String.format(Locale.FRANCE, "%02d:%02d", hourOfDay, minute))
+        },
+        initHour,
+        initMin,
+        true
+    ).show()
+}
+
+private fun computeDaysBetween(startStr: String, endStr: String): Int? {
+    val sdf = SimpleDateFormat("dd/MM/yyyy", Locale.FRANCE)
+    return try {
+        val d1 = sdf.parse(startStr.trim()) ?: return null
+        val d2 = sdf.parse(endStr.trim()) ?: return null
+        val diffMs = d2.time - d1.time
+        val diffDays = TimeUnit.MILLISECONDS.toDays(diffMs).toInt() + 1
+        diffDays.coerceAtLeast(1)
+    } catch (_: Exception) {
+        null
+    }
+}
+
 private fun detectSetting(destination: String): TripSetting? {
     val q = destination.lowercase(Locale.FRANCE)
     return when {
@@ -430,7 +500,7 @@ private fun haversineKm(lat1: Double, lon1: Double, lat2: Double, lon2: Double):
 }
 
 private fun computeArrivalTime(depTimeStr: String, durationHours: Double): String? {
-    val parts = depTimeStr.trim().split(":")
+    val parts = depTimeStr.trim().replace("h", ":").split(":")
     if (parts.size < 2) return null
     val h = parts[0].toIntOrNull() ?: return null
     val m = parts[1].toIntOrNull() ?: return null
@@ -528,16 +598,35 @@ private suspend fun geocodeCity(city: String): GeoPoint? = withContext(Dispatche
     if (clean.isBlank()) return@withContext null
     try {
         val encoded = Uri.encode(clean)
-        val geoJson = httpGetJson("https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=1&language=fr&format=json")
+        val geoJson = httpGetJson(
+            "https://geocoding-api.open-meteo.com/v1/search?name=$encoded&count=10&language=fr&format=json"
+        )
         val results = geoJson.optJSONArray("results") ?: return@withContext null
         if (results.length() == 0) return@withContext null
-        val first = results.getJSONObject(0)
-        GeoPoint(
-            name = first.optString("name", clean),
-            country = first.optString("country", ""),
-            lat = first.getDouble("latitude"),
-            lon = first.getDouble("longitude")
-        )
+
+        val candidates = mutableListOf<GeoPoint>()
+        for (i in 0 until results.length()) {
+            val obj = results.optJSONObject(i) ?: continue
+            candidates.add(
+                GeoPoint(
+                    name = obj.optString("name", clean),
+                    country = obj.optString("country", ""),
+                    countryCode = obj.optString("country_code", ""),
+                    population = obj.optInt("population", 0),
+                    lat = obj.getDouble("latitude"),
+                    lon = obj.getDouble("longitude")
+                )
+            )
+        }
+        if (candidates.isEmpty()) return@withContext null
+
+        // Priorité : France + nom exact + plus grande population
+        candidates.maxByOrNull { c ->
+            var score = c.population.toLong()
+            if (c.countryCode.equals("FR", ignoreCase = true)) score += 50_000_000L
+            if (c.name.equals(clean, ignoreCase = true)) score += 10_000_000L
+            score
+        }
     } catch (_: Exception) {
         null
     }
@@ -592,11 +681,11 @@ private suspend fun computeRoadSummary(
     val arrPoint = geocodeCity(cleanArr)
 
     var distKm = if (depPoint != null && arrPoint != null) {
-        haversineKm(depPoint.lat, depPoint.lon, arrPoint.lat, arrPoint.lon)
+        haversineKm(depPoint.lat, depPoint.lon, arrPoint.lat, arrPoint.lon) * 1.25
     } else {
         250.0
     }
-    var durationH = distKm / 90.0
+    var durationH = distKm / 95.0
     var estimated = true
 
     if (depPoint != null && arrPoint != null) {
@@ -616,15 +705,17 @@ private suspend fun computeRoadSummary(
                 }
             }
         } catch (_: Exception) {
-            // Repli sur estimation distance/90 km/h
+            // Repli sur estimation routière
         }
     }
 
     val roundedKm = max(1, distKm.roundToInt())
-    val fuelEur = roundedKm * 0.08 * 1.90
-    val bothFrance = (depPoint?.country == "France" || depPoint == null) &&
-        (arrPoint?.country == "France" || arrPoint == null)
-    val tollEur = if (bothFrance) roundedKm * 0.09 else 0.0
+    val fuelEur = roundedKm * 0.075 * 1.85
+    val isDepFr = depPoint == null || depPoint.countryCode.equals("FR", ignoreCase = true) ||
+        depPoint.country.contains("France", ignoreCase = true)
+    val isArrFr = arrPoint == null || arrPoint.countryCode.equals("FR", ignoreCase = true) ||
+        arrPoint.country.contains("France", ignoreCase = true)
+    val tollEur = if (isDepFr && isArrFr && roundedKm > 40) roundedKm * 0.095 else 0.0
     val breaks = max(0, (durationH / 2.0).toInt())
     val arrival = computeArrivalTime(depTime, durationH)
 
@@ -733,6 +824,28 @@ private fun buildShareText(
     return sb.toString().trim()
 }
 
+@Composable
+private fun PickerField(
+    value: String,
+    label: String,
+    placeholderText: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(modifier = modifier.clickable(onClick = onClick)) {
+        OutlinedTextField(
+            value = value,
+            onValueChange = {},
+            readOnly = true,
+            enabled = false,
+            label = { Text(label) },
+            placeholder = { Text(placeholderText) },
+            modifier = Modifier.fillMaxWidth(),
+            singleLine = true
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ValiseMeteoScreen() {
@@ -786,6 +899,13 @@ fun ValiseMeteoScreen() {
         val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
         val destLabel = destination.trim().ifBlank { "Destination" }
         headerInfo = "$d jour(s) à $destLabel • ${newSetting.display} • ${newTransport.display}"
+    }
+
+    fun applyAutoDaysIfPossible(newDep: String, newRet: String) {
+        computeDaysBetween(newDep, newRet)?.let { diff ->
+            daysText = diff.toString()
+            syncHeader()
+        }
     }
 
     val locationPermissionLauncher = rememberLauncherForActivityResult(
@@ -1023,7 +1143,7 @@ fun ValiseMeteoScreen() {
                                 fontSize = 16.sp
                             )
                             Text(
-                                text = "Listes aéroports/gares, position actuelle voiture, météo, poids et voyages mémorisés.",
+                                text = "Sélecteurs de date & heure, listes aéroports/gares, position actuelle voiture, météo et voyages mémorisés.",
                                 color = Color(0xFFCBD5E1),
                                 fontSize = 11.sp
                             )
@@ -1089,7 +1209,6 @@ fun ValiseMeteoScreen() {
                         }
                     }
 
-                    // Champs strictement adaptés au moyen de transport sélectionné
                     when (transport) {
                         TransportMode.AVION -> {
                             OutlinedButton(
@@ -1117,12 +1236,14 @@ fun ValiseMeteoScreen() {
                                     modifier = Modifier.weight(1f),
                                     singleLine = true
                                 )
-                                OutlinedTextField(
+                                PickerField(
                                     value = departureTime,
-                                    onValueChange = { departureTime = it },
-                                    label = { Text("Décollage (ex. 10:15)") },
-                                    modifier = Modifier.width(142.dp),
-                                    singleLine = true
+                                    label = "Décollage",
+                                    placeholderText = "Choisir",
+                                    modifier = Modifier.width(132.dp),
+                                    onClick = {
+                                        openTimePicker(context, departureTime) { departureTime = it }
+                                    }
                                 )
                             }
                             Row(
@@ -1172,12 +1293,14 @@ fun ValiseMeteoScreen() {
                                     modifier = Modifier.weight(1f),
                                     singleLine = true
                                 )
-                                OutlinedTextField(
+                                PickerField(
                                     value = departureTime,
-                                    onValueChange = { departureTime = it },
-                                    label = { Text("Départ (ex. 08:30)") },
-                                    modifier = Modifier.width(142.dp),
-                                    singleLine = true
+                                    label = "Départ",
+                                    placeholderText = "Choisir",
+                                    modifier = Modifier.width(132.dp),
+                                    onClick = {
+                                        openTimePicker(context, departureTime) { departureTime = it }
+                                    }
                                 )
                             }
                             Row(
@@ -1221,12 +1344,14 @@ fun ValiseMeteoScreen() {
                                     Text("📍 Position act.", fontSize = 12.sp)
                                 }
                             }
-                            OutlinedTextField(
+                            PickerField(
                                 value = departureTime,
-                                onValueChange = { departureTime = it },
-                                label = { Text("Heure de départ (ex. 08:00)") },
+                                label = "Heure de départ",
+                                placeholderText = "Toucher pour choisir l'heure",
                                 modifier = Modifier.fillMaxWidth(),
-                                singleLine = true
+                                onClick = {
+                                    openTimePicker(context, departureTime) { departureTime = it }
+                                }
                             )
                         }
                     }
@@ -1235,19 +1360,29 @@ fun ValiseMeteoScreen() {
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        OutlinedTextField(
+                        PickerField(
                             value = departureDate,
-                            onValueChange = { departureDate = it },
-                            label = { Text("Date départ (JJ/MM/AAAA)") },
+                            label = "Date départ",
+                            placeholderText = "JJ/MM/AAAA",
                             modifier = Modifier.weight(1f),
-                            singleLine = true
+                            onClick = {
+                                openDatePicker(context, departureDate) { selected ->
+                                    departureDate = selected
+                                    applyAutoDaysIfPossible(selected, returnDate)
+                                }
+                            }
                         )
-                        OutlinedTextField(
+                        PickerField(
                             value = returnDate,
-                            onValueChange = { returnDate = it },
-                            label = { Text("Date retour (JJ/MM/AAAA)") },
+                            label = "Date retour",
+                            placeholderText = "JJ/MM/AAAA",
                             modifier = Modifier.weight(1f),
-                            singleLine = true
+                            onClick = {
+                                openDatePicker(context, returnDate) { selected ->
+                                    returnDate = selected
+                                    applyAutoDaysIfPossible(departureDate, selected)
+                                }
+                            }
                         )
                     }
 
