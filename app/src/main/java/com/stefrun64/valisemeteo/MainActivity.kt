@@ -1,11 +1,16 @@
 package com.stefrun64.valisemeteo
 
+import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.location.LocationManager
 import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -58,6 +63,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -81,6 +87,30 @@ private val PrimaryBlueColor = Color(0xFF0284C7)
 private val SoftCardColor = Color(0xFFF8FAFC)
 private val AccentMintColor = Color(0xFFECFDF5)
 private val DarkDialogBg = Color(0xFF2B2D30)
+
+private val AIRPORT_CHOICES = listOf(
+    "Paris CDG",
+    "Paris Orly",
+    "Nice Côte d'Azur",
+    "Lyon-Saint-Exupéry",
+    "Marseille Provence",
+    "Bordeaux-Mérignac",
+    "Toulouse-Blagnac",
+    "Genève",
+    "Bruxelles"
+)
+
+private val STATION_CHOICES = listOf(
+    "Paris Gare de Lyon",
+    "Paris Montparnasse",
+    "Paris Gare du Nord",
+    "Paris Gare de l'Est",
+    "Lyon Part-Dieu",
+    "Marseille Saint-Charles",
+    "Nice-Ville",
+    "Chambéry - Challes-les-Eaux",
+    "Lausanne"
+)
 
 enum class TripSetting(val label: String, val emoji: String) {
     MER("Mer / Plage", "🏖️"),
@@ -273,7 +303,7 @@ private fun loadActiveState(context: Context): ActiveAppState? {
     return try {
         val root = JSONObject(raw)
         val dest = root.optString("destination", "Nice")
-        val depCity = root.optString("departureCity", "Paris")
+        val depCity = root.optString("departureCity", "Saint-Maurice")
         val depDate = root.optString("departureDate", "")
         val retDate = root.optString("returnDate", "")
         val depTime = root.optString("departureTime", "")
@@ -285,8 +315,8 @@ private fun loadActiveState(context: Context): ActiveAppState? {
             TripSetting.valueOf(root.optString("setting", TripSetting.MER.name))
         }.getOrDefault(TripSetting.MER)
         val transport = runCatching {
-            TransportMode.valueOf(root.optString("transport", TransportMode.AVION.name))
-        }.getOrDefault(TransportMode.AVION)
+            TransportMode.valueOf(root.optString("transport", TransportMode.VOITURE.name))
+        }.getOrDefault(TransportMode.VOITURE)
         val header = root.optString("headerInfo", "$days jour(s) à $dest • ${setting.display} • ${transport.display}")
         val items = jsonArrayToItems(root.optJSONArray("items"))
 
@@ -312,8 +342,8 @@ private fun loadActiveState(context: Context): ActiveAppState? {
                             TripSetting.valueOf(t.optString("setting", TripSetting.MER.name))
                         }.getOrDefault(TripSetting.MER),
                         transport = runCatching {
-                            TransportMode.valueOf(t.optString("transport", TransportMode.AVION.name))
-                        }.getOrDefault(TransportMode.AVION),
+                            TransportMode.valueOf(t.optString("transport", TransportMode.VOITURE.name))
+                        }.getOrDefault(TransportMode.VOITURE),
                         items = jsonArrayToItems(t.optJSONArray("items"))
                     )
                 )
@@ -513,6 +543,42 @@ private suspend fun geocodeCity(city: String): GeoPoint? = withContext(Dispatche
     }
 }
 
+private suspend fun resolveCurrentCityLabel(context: Context): String = withContext(Dispatchers.IO) {
+    val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED
+    val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+        PackageManager.PERMISSION_GRANTED
+    if (!hasFine && !hasCoarse) return@withContext "Saint-Maurice"
+
+    try {
+        val lm = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager
+        val providers = lm?.getProviders(true).orEmpty()
+        var bestLat: Double? = null
+        var bestLon: Double? = null
+        for (p in providers) {
+            val loc = lm?.getLastKnownLocation(p)
+            if (loc != null) {
+                bestLat = loc.latitude
+                bestLon = loc.longitude
+                break
+            }
+        }
+        if (bestLat != null && bestLon != null) {
+            val revJson = httpGetJson(
+                "https://geocoding-api.open-meteo.com/v1/reverse?latitude=$bestLat&longitude=$bestLon&count=1&language=fr&format=json"
+            )
+            val res = revJson.optJSONArray("results")
+            if (res != null && res.length() > 0) {
+                val city = res.getJSONObject(0).optString("name", "")
+                if (city.isNotBlank()) return@withContext city
+            }
+        }
+    } catch (_: Exception) {
+        // Repli sur ville par défaut
+    }
+    "Saint-Maurice"
+}
+
 private suspend fun computeRoadSummary(
     depCity: String,
     arrCity: String,
@@ -675,7 +741,7 @@ fun ValiseMeteoScreen() {
     val saved = remember { loadActiveState(context) }
 
     var destination by remember { mutableStateOf(saved?.destination ?: "Nice") }
-    var departureCity by remember { mutableStateOf(saved?.departureCity ?: "Paris") }
+    var departureCity by remember { mutableStateOf(saved?.departureCity ?: "Saint-Maurice") }
     var departureDate by remember { mutableStateOf(saved?.departureDate ?: "") }
     var returnDate by remember { mutableStateOf(saved?.returnDate ?: "") }
     var departureTime by remember { mutableStateOf(saved?.departureTime ?: "") }
@@ -684,17 +750,18 @@ fun ValiseMeteoScreen() {
     var daysText by remember { mutableStateOf(saved?.daysText ?: "5") }
     var maxWeightKgText by remember { mutableStateOf(saved?.maxWeightKgText ?: "") }
     var setting by remember { mutableStateOf(saved?.setting ?: TripSetting.MER) }
-    var transport by remember { mutableStateOf(saved?.transport ?: TransportMode.AVION) }
+    var transport by remember { mutableStateOf(saved?.transport ?: TransportMode.VOITURE) }
     var newItemName by remember { mutableStateOf("") }
     var newItemWeightKgText by remember { mutableStateOf("") }
     var headerInfo by remember {
-        mutableStateOf(saved?.headerInfo ?: "5 jour(s) à Nice • ${TripSetting.MER.display} • ${TransportMode.AVION.display}")
+        mutableStateOf(saved?.headerInfo ?: "5 jour(s) à Nice • ${TripSetting.MER.display} • ${TransportMode.VOITURE.display}")
     }
     var weather by remember { mutableStateOf<WeatherResult?>(null) }
     var roadSummary by remember { mutableStateOf<RoadSummary?>(null) }
     var isLoadingWeather by remember { mutableStateOf(false) }
 
     var showSettingDialog by remember { mutableStateOf(false) }
+    var showHubDialog by remember { mutableStateOf(false) }
     var editingIndex by remember { mutableStateOf<Int?>(null) }
     var editingWeightText by remember { mutableStateOf("") }
 
@@ -719,6 +786,40 @@ fun ValiseMeteoScreen() {
         val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
         val destLabel = destination.trim().ifBlank { "Destination" }
         headerInfo = "$d jour(s) à $destLabel • ${newSetting.display} • ${newTransport.display}"
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { _ ->
+        scope.launch {
+            departureCity = resolveCurrentCityLabel(context)
+        }
+    }
+
+    fun requestCurrentPosition() {
+        val hasFine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) ==
+            PackageManager.PERMISSION_GRANTED
+        if (hasFine || hasCoarse) {
+            scope.launch {
+                departureCity = resolveCurrentCityLabel(context)
+            }
+        } else {
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION
+                )
+            )
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        if (saved == null || departureCity.isBlank()) {
+            val resolved = resolveCurrentCityLabel(context)
+            if (resolved.isNotBlank()) departureCity = resolved
+        }
     }
 
     LaunchedEffect(
@@ -798,6 +899,57 @@ fun ValiseMeteoScreen() {
         )
     }
 
+    if (showHubDialog) {
+        val choices = if (transport == TransportMode.AVION) AIRPORT_CHOICES else STATION_CHOICES
+        val dialogTitle = if (transport == TransportMode.AVION) "Choisir un aéroport" else "Choisir une gare"
+        AlertDialog(
+            onDismissRequest = { showHubDialog = false },
+            containerColor = DarkDialogBg,
+            titleContentColor = Color.White,
+            textContentColor = Color.White,
+            title = { Text(dialogTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    choices.forEach { hubName ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    departureCity = hubName
+                                    showHubDialog = false
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = hubName,
+                                color = Color.White,
+                                fontSize = 16.sp
+                            )
+                            RadioButton(
+                                selected = departureCity.equals(hubName, ignoreCase = true),
+                                onClick = {
+                                    departureCity = hubName
+                                    showHubDialog = false
+                                },
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = SkyTopColor,
+                                    unselectedColor = Color.LightGray
+                                )
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showHubDialog = false }) {
+                    Text("Fermer", color = SkyTopColor)
+                }
+            }
+        )
+    }
+
     editingIndex?.let { idx ->
         if (idx in items.indices) {
             AlertDialog(
@@ -871,7 +1023,7 @@ fun ValiseMeteoScreen() {
                                 fontSize = 16.sp
                             )
                             Text(
-                                text = "Champs et infos adaptés au transport choisi (Avion, Train, Voiture), météo, poids et voyages mémorisés.",
+                                text = "Listes aéroports/gares, position actuelle voiture, météo, poids et voyages mémorisés.",
                                 color = Color(0xFFCBD5E1),
                                 fontSize = 11.sp
                             )
@@ -922,6 +1074,9 @@ fun ValiseMeteoScreen() {
                                     if (transport != mode) {
                                         transport = mode
                                         roadSummary = null
+                                        if (mode == TransportMode.VOITURE && departureCity.isBlank()) {
+                                            requestCurrentPosition()
+                                        }
                                         syncHeader(newTransport = mode)
                                     }
                                 },
@@ -937,6 +1092,20 @@ fun ValiseMeteoScreen() {
                     // Champs strictement adaptés au moyen de transport sélectionné
                     when (transport) {
                         TransportMode.AVION -> {
+                            OutlinedButton(
+                                onClick = { showHubDialog = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("✈️ Liste aéroports", color = BannerDarkColor, fontSize = 13.sp)
+                                    Text("Choisir ▼", color = PrimaryBlueColor, fontSize = 12.sp)
+                                }
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -978,6 +1147,20 @@ fun ValiseMeteoScreen() {
                         }
 
                         TransportMode.TRAIN -> {
+                            OutlinedButton(
+                                onClick = { showHubDialog = true },
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("🚆 Liste gares", color = BannerDarkColor, fontSize = 13.sp)
+                                    Text("Choisir ▼", color = PrimaryBlueColor, fontSize = 12.sp)
+                                }
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1021,23 +1204,30 @@ fun ValiseMeteoScreen() {
                         TransportMode.VOITURE -> {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 OutlinedTextField(
                                     value = departureCity,
                                     onValueChange = { departureCity = it },
-                                    label = { Text("Ville de départ") },
+                                    label = { Text("Ville de départ (position act.)") },
                                     modifier = Modifier.weight(1f),
                                     singleLine = true
                                 )
-                                OutlinedTextField(
-                                    value = departureTime,
-                                    onValueChange = { departureTime = it },
-                                    label = { Text("Départ (ex. 08:00)") },
-                                    modifier = Modifier.width(142.dp),
-                                    singleLine = true
-                                )
+                                OutlinedButton(
+                                    onClick = { requestCurrentPosition() },
+                                    shape = RoundedCornerShape(10.dp)
+                                ) {
+                                    Text("📍 Position act.", fontSize = 12.sp)
+                                }
                             }
+                            OutlinedTextField(
+                                value = departureTime,
+                                onValueChange = { departureTime = it },
+                                label = { Text("Heure de départ (ex. 08:00)") },
+                                modifier = Modifier.fillMaxWidth(),
+                                singleLine = true
+                            )
                         }
                     }
 
@@ -1107,10 +1297,15 @@ fun ValiseMeteoScreen() {
 
                             isLoadingWeather = true
                             scope.launch {
+                                val effectiveDep = if (transport == TransportMode.VOITURE && departureCity.isBlank()) {
+                                    resolveCurrentCityLabel(context).also { departureCity = it }
+                                } else {
+                                    departureCity
+                                }
                                 val wRes = fetchOpenMeteo(destination, d)
                                 weather = wRes
                                 roadSummary = if (transport == TransportMode.VOITURE || transport == TransportMode.TRAIN) {
-                                    computeRoadSummary(departureCity, wRes.cityName, departureTime)
+                                    computeRoadSummary(effectiveDep, wRes.cityName, departureTime)
                                 } else {
                                     null
                                 }
@@ -1270,7 +1465,6 @@ fun ValiseMeteoScreen() {
             }
         }
 
-        // Carte unique correspondant strictement au mode de transport sélectionné
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -1333,7 +1527,7 @@ fun ValiseMeteoScreen() {
                         }
 
                         TransportMode.VOITURE -> {
-                            val dep = departureCity.trim().ifBlank { "Départ" }
+                            val dep = departureCity.trim().ifBlank { "Position actuelle" }
                             val arr = destination.trim().ifBlank { "Destination" }
                             Text(
                                 text = "🚗 Trajet voiture • $dep -> $arr",
