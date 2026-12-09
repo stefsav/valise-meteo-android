@@ -6,27 +6,37 @@ import android.net.Uri
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
+import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -40,10 +50,14 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -51,10 +65,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
-import java.text.SimpleDateFormat
-import java.util.Base64
-import java.util.Date
 import java.util.Locale
+import java.util.UUID
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.max
@@ -62,21 +74,32 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-// Clés optionnelles directement dans le code (surchageables via les champs de l'écran)
-private const val DEFAULT_RAPIDAPI_KEY = ""
-private const val DEFAULT_SNCF_API_KEY = ""
+// Palette fidèle au site Google Sites
+private val SkyTopColor = Color(0xFF93C5FD)
+private val SkyBottomColor = Color(0xFFDBEAFE)
+private val BannerDarkColor = Color(0xFF1E293B)
+private val PrimaryBlueColor = Color(0xFF0284C7)
+private val SoftCardColor = Color(0xFFF8FAFC)
+private val AccentMintColor = Color(0xFFECFDF5)
+private val DarkDialogBg = Color(0xFF2B2D30)
 
-enum class TripSetting(val label: String) {
-    RANDONNEE("Randonnée / Trek"),
-    MER("Mer / Plage"),
-    MONTAGNE("Montagne"),
-    VILLE("Ville")
+enum class TripSetting(val label: String, val emoji: String) {
+    MER("Mer / Plage", "🏖️"),
+    MONTAGNE("Montagne / Ski", "⛷️"),
+    VILLE("Ville / Urbain", "🏙️"),
+    CAMPAGNE("Campagne / Nature", "🌿"),
+    RANDONNEE("Randonnée / Trek", "🥾"),
+    ROADTRIP("Road-trip / Van", "🚐");
+
+    val display: String get() = "$label $emoji"
 }
 
-enum class TransportMode(val label: String, val tip: String) {
-    AVION("Avion", "Vérifiez les limites cabine/soute et le terminal avant le départ."),
-    TRAIN("Train", "Quai annoncé généralement ~20 min avant — billet + pièce d'identité."),
-    VOITURE("Voiture", "Coffre flexible — prévoyez une pause toutes les 2 heures.")
+enum class TransportMode(val label: String, val emoji: String, val tip: String) {
+    AVION("Avion", "✈️", "Vérifiez les limites cabine/soute et le terminal avant le départ."),
+    TRAIN("Train", "🚆", "Quai annoncé généralement ~20 min avant — billet + pièce d'identité."),
+    VOITURE("Voiture", "🚗", "Coffre flexible — prévoyez une pause toutes les 2 heures.");
+
+    val display: String get() = "$label $emoji"
 }
 
 data class PackingItem(
@@ -117,39 +140,38 @@ data class RoadSummary(
     val arrivalTimeFormatted: String?
 )
 
-data class FlightSummary(
-    val flightNumber: String,
-    val depAirport: String,
-    val terminalLabel: String,
-    val gateLabel: String?,
-    val departureTime: String,
-    val destination: String,
-    val sourceLabel: String
-)
-
-data class TrainSummary(
-    val trainNumber: String?,
-    val depStation: String,
-    val destination: String,
-    val departureTime: String,
-    val platformLabel: String?,
-    val estimatedTrainDurationText: String?,
-    val sourceLabel: String
-)
-
-data class SavedTripState(
+data class SavedTripPlan(
+    val id: String,
+    val title: String,
     val destination: String,
     val departureCity: String,
+    val departureDate: String,
+    val returnDate: String,
     val departureTime: String,
     val transportNumber: String,
-    val rapidApiKey: String,
-    val sncfApiKey: String,
+    val terminalOrPlatform: String,
+    val daysText: String,
+    val maxWeightKgText: String,
+    val setting: TripSetting,
+    val transport: TransportMode,
+    val items: List<PackingItem>
+)
+
+data class ActiveAppState(
+    val destination: String,
+    val departureCity: String,
+    val departureDate: String,
+    val returnDate: String,
+    val departureTime: String,
+    val transportNumber: String,
+    val terminalOrPlatform: String,
     val daysText: String,
     val maxWeightKgText: String,
     val setting: TripSetting,
     val transport: TransportMode,
     val headerInfo: String,
-    val items: List<PackingItem>
+    val items: List<PackingItem>,
+    val savedTrips: List<SavedTripPlan>
 )
 
 class MainActivity : ComponentActivity() {
@@ -165,12 +187,12 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private const val PREFS_NAME = "valise_meteo_prefs"
-private const val KEY_STATE_JSON = "saved_state_json"
+private const val PREFS_NAME = "valise_meteo_prefs_v2"
+private const val KEY_STATE_JSON = "active_state_json"
 
-private fun saveTripState(context: Context, state: SavedTripState) {
+private fun itemsToJsonArray(items: List<PackingItem>): JSONArray {
     val arr = JSONArray()
-    state.items.forEach { item ->
+    items.forEach { item ->
         arr.put(
             JSONObject().apply {
                 put("name", item.name)
@@ -179,19 +201,66 @@ private fun saveTripState(context: Context, state: SavedTripState) {
             }
         )
     }
+    return arr
+}
+
+private fun jsonArrayToItems(arr: JSONArray?): List<PackingItem> {
+    if (arr == null) return emptyList()
+    val list = mutableListOf<PackingItem>()
+    for (i in 0 until arr.length()) {
+        val obj = arr.optJSONObject(i) ?: continue
+        val name = obj.optString("name", "")
+        if (name.isNotBlank()) {
+            list.add(
+                PackingItem(
+                    name = name,
+                    weightKg = obj.optDouble("weightKg", 0.2),
+                    checked = obj.optBoolean("checked", false)
+                )
+            )
+        }
+    }
+    return list
+}
+
+private fun saveActiveState(context: Context, state: ActiveAppState) {
+    val tripsArr = JSONArray()
+    state.savedTrips.forEach { trip ->
+        tripsArr.put(
+            JSONObject().apply {
+                put("id", trip.id)
+                put("title", trip.title)
+                put("destination", trip.destination)
+                put("departureCity", trip.departureCity)
+                put("departureDate", trip.departureDate)
+                put("returnDate", trip.returnDate)
+                put("departureTime", trip.departureTime)
+                put("transportNumber", trip.transportNumber)
+                put("terminalOrPlatform", trip.terminalOrPlatform)
+                put("daysText", trip.daysText)
+                put("maxWeightKgText", trip.maxWeightKgText)
+                put("setting", trip.setting.name)
+                put("transport", trip.transport.name)
+                put("items", itemsToJsonArray(trip.items))
+            }
+        )
+    }
+
     val root = JSONObject().apply {
         put("destination", state.destination)
         put("departureCity", state.departureCity)
+        put("departureDate", state.departureDate)
+        put("returnDate", state.returnDate)
         put("departureTime", state.departureTime)
         put("transportNumber", state.transportNumber)
-        put("rapidApiKey", state.rapidApiKey)
-        put("sncfApiKey", state.sncfApiKey)
+        put("terminalOrPlatform", state.terminalOrPlatform)
         put("daysText", state.daysText)
         put("maxWeightKgText", state.maxWeightKgText)
         put("setting", state.setting.name)
         put("transport", state.transport.name)
         put("headerInfo", state.headerInfo)
-        put("items", arr)
+        put("items", itemsToJsonArray(state.items))
+        put("savedTrips", tripsArr)
     }
     context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         .edit()
@@ -199,54 +268,74 @@ private fun saveTripState(context: Context, state: SavedTripState) {
         .apply()
 }
 
-private fun loadTripState(context: Context): SavedTripState? {
+private fun loadActiveState(context: Context): ActiveAppState? {
     val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         .getString(KEY_STATE_JSON, null) ?: return null
     return try {
         val root = JSONObject(raw)
         val dest = root.optString("destination", "Nice")
         val depCity = root.optString("departureCity", "Paris")
+        val depDate = root.optString("departureDate", "")
+        val retDate = root.optString("returnDate", "")
         val depTime = root.optString("departureTime", "")
-        val trNumber = root.optString("transportNumber", "")
-        val rapidKey = root.optString("rapidApiKey", "")
-        val sncfKey = root.optString("sncfApiKey", "")
+        val trNum = root.optString("transportNumber", "")
+        val termPlat = root.optString("terminalOrPlatform", "")
         val days = root.optString("daysText", "5")
-        val maxWeight = root.optString("maxWeightKgText", "")
+        val maxW = root.optString("maxWeightKgText", "")
         val setting = runCatching {
             TripSetting.valueOf(root.optString("setting", TripSetting.MER.name))
         }.getOrDefault(TripSetting.MER)
         val transport = runCatching {
-            TransportMode.valueOf(root.optString("transport", TransportMode.TRAIN.name))
-        }.getOrDefault(TransportMode.TRAIN)
-        val header = root.optString("headerInfo", "$days jour(s) à $dest • ${setting.label} • ${transport.label}")
-        val arr = root.optJSONArray("items") ?: return null
-        val loadedItems = mutableListOf<PackingItem>()
-        for (i in 0 until arr.length()) {
-            val obj = arr.optJSONObject(i) ?: continue
-            val name = obj.optString("name", "")
-            if (name.isNotBlank()) {
-                loadedItems.add(
-                    PackingItem(
-                        name = name,
-                        weightKg = obj.optDouble("weightKg", 0.2),
-                        checked = obj.optBoolean("checked", false)
+            TransportMode.valueOf(root.optString("transport", TransportMode.AVION.name))
+        }.getOrDefault(TransportMode.AVION)
+        val header = root.optString("headerInfo", "$days jour(s) à $dest • ${setting.display} • ${transport.display}")
+        val items = jsonArrayToItems(root.optJSONArray("items"))
+
+        val trips = mutableListOf<SavedTripPlan>()
+        val tripsArr = root.optJSONArray("savedTrips")
+        if (tripsArr != null) {
+            for (i in 0 until tripsArr.length()) {
+                val t = tripsArr.optJSONObject(i) ?: continue
+                trips.add(
+                    SavedTripPlan(
+                        id = t.optString("id", UUID.randomUUID().toString()),
+                        title = t.optString("title", "Voyage"),
+                        destination = t.optString("destination", "Nice"),
+                        departureCity = t.optString("departureCity", ""),
+                        departureDate = t.optString("departureDate", ""),
+                        returnDate = t.optString("returnDate", ""),
+                        departureTime = t.optString("departureTime", ""),
+                        transportNumber = t.optString("transportNumber", ""),
+                        terminalOrPlatform = t.optString("terminalOrPlatform", ""),
+                        daysText = t.optString("daysText", "5"),
+                        maxWeightKgText = t.optString("maxWeightKgText", ""),
+                        setting = runCatching {
+                            TripSetting.valueOf(t.optString("setting", TripSetting.MER.name))
+                        }.getOrDefault(TripSetting.MER),
+                        transport = runCatching {
+                            TransportMode.valueOf(t.optString("transport", TransportMode.AVION.name))
+                        }.getOrDefault(TransportMode.AVION),
+                        items = jsonArrayToItems(t.optJSONArray("items"))
                     )
                 )
             }
         }
-        if (loadedItems.isEmpty()) null else SavedTripState(
+
+        if (items.isEmpty()) null else ActiveAppState(
             destination = dest,
             departureCity = depCity,
+            departureDate = depDate,
+            returnDate = retDate,
             departureTime = depTime,
-            transportNumber = trNumber,
-            rapidApiKey = rapidKey,
-            sncfApiKey = sncfKey,
+            transportNumber = trNum,
+            terminalOrPlatform = termPlat,
             daysText = days,
-            maxWeightKgText = maxWeight,
+            maxWeightKgText = maxW,
             setting = setting,
             transport = transport,
             headerInfo = header,
-            items = loadedItems
+            items = items,
+            savedTrips = trips
         )
     } catch (_: Exception) {
         null
@@ -256,10 +345,12 @@ private fun loadTripState(context: Context): SavedTripState? {
 private fun detectSetting(destination: String): TripSetting? {
     val q = destination.lowercase(Locale.FRANCE)
     return when {
-        listOf("gr20", "tmb", "trek", "rando", "randonnée", "bivouac", "sentier").any { q.contains(it) } -> TripSetting.RANDONNEE
-        listOf("nice", "cannes", "marseille", "plage", "mer", "corse", "majorque", "ibiza").any { q.contains(it) } -> TripSetting.MER
+        listOf("gr20", "tmb", "trek", "rando", "randonnée", "bivouac", "compostelle").any { q.contains(it) } -> TripSetting.RANDONNEE
+        listOf("nice", "cannes", "marseille", "plage", "mer", "corse", "majorque").any { q.contains(it) } -> TripSetting.MER
         listOf("chamonix", "alpes", "pyrénées", "pyrenees", "montagne", "ski", "annecy", "bauges").any { q.contains(it) } -> TripSetting.MONTAGNE
-        listOf("paris", "lyon", "londres", "rome", "berlin", "madrid", "ville").any { q.contains(it) } -> TripSetting.VILLE
+        listOf("van", "road-trip", "roadtrip", "camping-car").any { q.contains(it) } -> TripSetting.ROADTRIP
+        listOf("campagne", "forêt", "foret", "lac", "nature").any { q.contains(it) } -> TripSetting.CAMPAGNE
+        listOf("paris", "lyon", "londres", "rome", "berlin", "madrid").any { q.contains(it) } -> TripSetting.VILLE
         else -> null
     }
 }
@@ -322,294 +413,6 @@ private fun computeArrivalTime(depTimeStr: String, durationHours: Double): Strin
     return String.format(Locale.FRANCE, "%02dh%02d", arrH, arrM)
 }
 
-private fun fallbackFlightSummary(
-    flightRaw: String,
-    depTime: String,
-    destination: String,
-    reason: String
-): FlightSummary {
-    val code = flightRaw.trim().uppercase(Locale.FRANCE).replace(" ", "")
-    val flightNum = code.ifBlank { "VOL" }
-    val (airport, terminal) = when {
-        flightNum.startsWith("AF") -> "Paris CDG" to "Terminal 2E (à vérifier)"
-        flightNum.startsWith("TO") || flightNum.startsWith("U2") || flightNum.startsWith("EZY") ->
-            "Paris Orly" to "Terminal 1 (à vérifier)"
-        else -> "Aéroport de départ" to "Terminal selon billet"
-    }
-    return FlightSummary(
-        flightNumber = flightNum,
-        depAirport = airport,
-        terminalLabel = terminal,
-        gateLabel = null,
-        departureTime = depTime.trim().ifBlank { "Horaire à préciser" },
-        destination = destination.ifBlank { "Destination" },
-        sourceLabel = "Estimation locale ($reason)"
-    )
-}
-
-private suspend fun fetchFlightSummary(
-    flightRaw: String,
-    depTime: String,
-    destination: String,
-    customRapidApiKey: String
-): FlightSummary? = withContext(Dispatchers.IO) {
-    val cleanCode = flightRaw.trim().uppercase(Locale.FRANCE).replace(" ", "")
-    if (cleanCode.isBlank() && depTime.isBlank()) return@withContext null
-
-    val effectiveKey = customRapidApiKey.trim().ifBlank { DEFAULT_RAPIDAPI_KEY.trim() }
-    if (cleanCode.isBlank() || effectiveKey.isBlank()) {
-        return@withContext fallbackFlightSummary(
-            flightRaw = cleanCode,
-            depTime = depTime,
-            destination = destination,
-            reason = if (effectiveKey.isBlank()) "sans clé RapidAPI" else "n° de vol non renseigné"
-        )
-    }
-
-    try {
-        val todayIso = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
-        val url =
-            "https://aerodatabox.p.rapidapi.com/flights/number/${Uri.encode(cleanCode)}/$todayIso?withAircraftImage=false&withLocation=false"
-        val json = httpGetJson(
-            urlStr = url,
-            headers = mapOf(
-                "X-RapidAPI-Key" to effectiveKey,
-                "X-RapidAPI-Host" to "aerodatabox.p.rapidapi.com"
-            )
-        )
-        val arr = json.optJSONArray("departures") ?: json.optJSONArray("arrivals")
-        val firstObj = when {
-            json.has("departure") -> json
-            arr != null && arr.length() > 0 -> arr.optJSONObject(0)
-            else -> null
-        } ?: return@withContext fallbackFlightSummary(cleanCode, depTime, destination, "aucun vol trouvé")
-
-        val depBlock = firstObj.optJSONObject("departure")
-        val arrBlock = firstObj.optJSONObject("arrival")
-        val depAirportObj = depBlock?.optJSONObject("airport")
-        val arrAirportObj = arrBlock?.optJSONObject("airport")
-
-        val depAirport = depAirportObj?.optString("iata", "")?.takeIf { it.isNotBlank() }
-            ?: depAirportObj?.optString("name", "")?.takeIf { it.isNotBlank() }
-            ?: "Départ"
-        val arrCity = arrAirportObj?.optString("municipalityName", "")?.takeIf { it.isNotBlank() }
-            ?: arrAirportObj?.optString("name", "")?.takeIf { it.isNotBlank() }
-            ?: destination.ifBlank { "Destination" }
-        val terminal = depBlock?.optString("terminal", "")?.takeIf { it.isNotBlank() }
-            ?: "À confirmer"
-        val gate = depBlock?.optString("gate", "")?.takeIf { it.isNotBlank() }
-        val apiTime = depBlock?.optString("scheduledTimeLocal", "")
-            ?.takeIf { it.length >= 16 }
-            ?.substring(11, 16)
-            ?: depTime.trim().ifBlank { "Horaire à préciser" }
-
-        FlightSummary(
-            flightNumber = cleanCode,
-            depAirport = depAirport,
-            terminalLabel = terminal,
-            gateLabel = gate,
-            departureTime = if (depTime.trim().isNotBlank()) depTime.trim() else apiTime,
-            destination = arrCity,
-            sourceLabel = "AeroDataBox API"
-        )
-    } catch (_: Exception) {
-        fallbackFlightSummary(cleanCode, depTime, destination, "API indisponible")
-    }
-}
-
-private fun fallbackTrainSummary(
-    trainRaw: String,
-    depCity: String,
-    depTime: String,
-    destination: String,
-    roadSummary: RoadSummary?,
-    reason: String
-): TrainSummary {
-    val cleanNum = trainRaw.trim().uppercase(Locale.FRANCE).takeIf { it.isNotBlank() }
-    return TrainSummary(
-        trainNumber = cleanNum,
-        depStation = depCity.trim().ifBlank { "Gare de départ" },
-        destination = destination.ifBlank { "Destination" },
-        departureTime = depTime.trim().ifBlank { "Horaire à préciser" },
-        platformLabel = null,
-        estimatedTrainDurationText = roadSummary?.let { formatDurationHours(it.durationHours * 0.7) },
-        sourceLabel = "Estimation locale ($reason)"
-    )
-}
-
-private suspend fun fetchOfficialSncfSummary(
-    cleanNum: String?,
-    stationQuery: String,
-    depTime: String,
-    destination: String,
-    roadSummary: RoadSummary?,
-    sncfKey: String
-): TrainSummary? = withContext(Dispatchers.IO) {
-    val authToken = Base64.getEncoder()
-        .encodeToString("$sncfKey:".toByteArray(Charsets.UTF_8))
-    val headers = mapOf("Authorization" to "Basic $authToken")
-
-    val placesJson = httpGetJson(
-        urlStr = "https://api.sncf.com/v1/coverage/sncf/places?q=${Uri.encode(stationQuery)}&type[]=stop_area&count=1",
-        headers = headers
-    )
-    val placesArr = placesJson.optJSONArray("places") ?: return@withContext null
-    if (placesArr.length() == 0) return@withContext null
-
-    val placeObj = placesArr.optJSONObject(0) ?: return@withContext null
-    val stopAreaId = placeObj.optString("id", "")
-    val stationName = placeObj.optString("name", stationQuery)
-    if (stopAreaId.isBlank()) return@withContext null
-
-    val depsJson = httpGetJson(
-        urlStr = "https://api.sncf.com/v1/coverage/sncf/stop_areas/${Uri.encode(stopAreaId)}/departures?count=20",
-        headers = headers
-    )
-    val depsArr = depsJson.optJSONArray("departures") ?: return@withContext null
-    if (depsArr.length() == 0) return@withContext null
-
-    val numDigits = cleanNum?.filter { it.isDigit() } ?: ""
-    var matched: JSONObject? = null
-    for (i in 0 until depsArr.length()) {
-        val item = depsArr.optJSONObject(i) ?: continue
-        val displayInfo = item.optJSONObject("display_informations")
-        val headsign = displayInfo?.optString("headsign", "")?.filter { it.isDigit() } ?: ""
-        if (numDigits.isNotBlank() && headsign == numDigits) {
-            matched = item
-            break
-        }
-    }
-    val chosen = matched ?: depsArr.optJSONObject(0) ?: return@withContext null
-    val displayInfo = chosen.optJSONObject("display_informations")
-    val stopDateTime = chosen.optJSONObject("stop_date_time")
-
-    val foundNumber = displayInfo?.optString("headsign", "")
-        ?.takeIf { it.isNotBlank() }
-        ?: cleanNum
-    val foundDest = displayInfo?.optString("direction", "")
-        ?.substringBefore(" (")
-        ?.takeIf { it.isNotBlank() }
-        ?: destination.ifBlank { "Destination" }
-    val rawDep = stopDateTime?.optString("departure_date_time", "") ?: ""
-    val foundTime = if (rawDep.length >= 13) {
-        "${rawDep.substring(9, 11)}:${rawDep.substring(11, 13)}"
-    } else {
-        depTime.trim().ifBlank { "Horaire à préciser" }
-    }
-
-    TrainSummary(
-        trainNumber = foundNumber,
-        depStation = stationName,
-        destination = foundDest,
-        departureTime = if (depTime.trim().isNotBlank()) depTime.trim() else foundTime,
-        platformLabel = null,
-        estimatedTrainDurationText = roadSummary?.let { formatDurationHours(it.durationHours * 0.7) },
-        sourceLabel = "API Officielle SNCF"
-    )
-}
-
-private suspend fun fetchTrainSummary(
-    trainRaw: String,
-    depCity: String,
-    depTime: String,
-    destination: String,
-    roadSummary: RoadSummary?,
-    customSncfApiKey: String
-): TrainSummary = withContext(Dispatchers.IO) {
-    val cleanNum = trainRaw.trim().uppercase(Locale.FRANCE).takeIf { it.isNotBlank() }
-    val stationQuery = depCity.trim().ifBlank { "Paris" }
-    val effectiveSncfKey = customSncfApiKey.trim().ifBlank { DEFAULT_SNCF_API_KEY.trim() }
-
-    if (effectiveSncfKey.isNotBlank()) {
-        try {
-            val official = fetchOfficialSncfSummary(
-                cleanNum = cleanNum,
-                stationQuery = stationQuery,
-                depTime = depTime,
-                destination = destination,
-                roadSummary = roadSummary,
-                sncfKey = effectiveSncfKey
-            )
-            if (official != null) return@withContext official
-        } catch (_: Exception) {
-            // Repli sur Train Nomade puis estimation locale
-        }
-    }
-
-    val fallback = fallbackTrainSummary(
-        trainRaw = cleanNum ?: "",
-        depCity = stationQuery,
-        depTime = depTime,
-        destination = destination,
-        roadSummary = roadSummary,
-        reason = "données SNCF indisponibles"
-    )
-
-    try {
-        val searchUrl = "https://api.trainnomade.fr/v1/stations/search?q=${Uri.encode(stationQuery)}"
-        val stationsJson = httpGetJson(searchUrl)
-        val stationsArr = stationsJson.optJSONArray("stations")
-            ?: stationsJson.optJSONArray("results")
-            ?: JSONArray()
-        if (stationsArr.length() == 0) return@withContext fallback
-
-        val firstStation = stationsArr.optJSONObject(0) ?: return@withContext fallback
-        val uic = firstStation.optString("uic", "").ifBlank { firstStation.optString("id", "") }
-        val stationName = firstStation.optString("name", stationQuery)
-        if (uic.isBlank()) return@withContext fallback
-
-        val depsJson = httpGetJson("https://api.trainnomade.fr/v1/stations/$uic/departures")
-        val depsArr = depsJson.optJSONArray("departures")
-            ?: depsJson.optJSONArray("trains")
-            ?: JSONArray()
-        if (depsArr.length() == 0) {
-            return@withContext fallback.copy(depStation = stationName)
-        }
-
-        val numDigits = cleanNum?.filter { it.isDigit() } ?: ""
-        var matched: JSONObject? = null
-        for (i in 0 until depsArr.length()) {
-            val item = depsArr.optJSONObject(i) ?: continue
-            val candidateNum = item.optString("number", "")
-                .ifBlank { item.optString("trainNumber", "") }
-                .filter { it.isDigit() }
-            if (numDigits.isNotBlank() && candidateNum == numDigits) {
-                matched = item
-                break
-            }
-        }
-        val chosen = matched ?: depsArr.optJSONObject(0) ?: return@withContext fallback.copy(depStation = stationName)
-
-        val foundNumber = chosen.optString("number", "")
-            .ifBlank { chosen.optString("trainNumber", "") }
-            .takeIf { it.isNotBlank() }
-            ?: cleanNum
-        val foundDest = chosen.optString("direction", "")
-            .ifBlank { chosen.optString("destination", "") }
-            .takeIf { it.isNotBlank() }
-            ?: destination.ifBlank { "Destination" }
-        val foundTime = chosen.optString("time", "")
-            .ifBlank { chosen.optString("departureTime", "") }
-            .takeIf { it.isNotBlank() }
-            ?: depTime.trim().ifBlank { "Horaire à préciser" }
-        val foundPlatform = chosen.optString("platform", "")
-            .ifBlank { chosen.optString("track", "") }
-            .takeIf { it.isNotBlank() }
-
-        TrainSummary(
-            trainNumber = foundNumber,
-            depStation = stationName,
-            destination = foundDest,
-            departureTime = if (depTime.trim().isNotBlank()) depTime.trim() else foundTime,
-            platformLabel = foundPlatform,
-            estimatedTrainDurationText = roadSummary?.let { formatDurationHours(it.durationHours * 0.7) },
-            sourceLabel = "Données SNCF (via Train Nomade)"
-        )
-    } catch (_: Exception) {
-        fallback
-    }
-}
-
 private fun buildDefaultItems(days: Int, setting: TripSetting): List<PackingItem> {
     val d = days.coerceAtLeast(1)
     val underwearCount = d + 1
@@ -648,6 +451,20 @@ private fun buildDefaultItems(days: Int, setting: TripSetting): List<PackingItem
                 PackingItem("Chaussures adaptées au terrain", 0.80)
             )
         }
+        TripSetting.CAMPAGNE -> {
+            base += listOf(
+                PackingItem("Chaussures confortables tout-terrain", 0.70),
+                PackingItem("Coupe-vent léger & anti-moustiques", 0.35),
+                PackingItem("Gourde & petit sac à dos", 0.35)
+            )
+        }
+        TripSetting.ROADTRIP -> {
+            base += listOf(
+                PackingItem("Sac souple / organisateurs de coffre", 0.60),
+                PackingItem("Lampe frontale & batterie 12V/USB", 0.35),
+                PackingItem("Veste polyvalente + chaussures de marche", 0.80)
+            )
+        }
         TripSetting.VILLE -> {
             base += listOf(
                 PackingItem("Chaussures de marche confortables", 0.70),
@@ -659,12 +476,11 @@ private fun buildDefaultItems(days: Int, setting: TripSetting): List<PackingItem
     return base
 }
 
-private fun httpGetJson(urlStr: String, headers: Map<String, String> = emptyMap()): JSONObject {
+private fun httpGetJson(urlStr: String): JSONObject {
     val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
         requestMethod = "GET"
         connectTimeout = 8000
         readTimeout = 8000
-        headers.forEach { (k, v) -> setRequestProperty(k, v) }
     }
     return try {
         val code = conn.responseCode
@@ -705,7 +521,7 @@ private suspend fun computeRoadSummary(
 ): RoadSummary? = withContext(Dispatchers.IO) {
     val cleanDep = depCity.trim()
     val cleanArr = arrCity.trim()
-    if (cleanDep.isBlank() || cleanArr.isBlank()) return@withContext null
+    if (cleanDep.isBlank() || cleanArr.isBlank() || cleanArr == "Destination") return@withContext null
 
     val depPoint = geocodeCity(cleanDep)
     val arrPoint = geocodeCity(cleanArr)
@@ -781,9 +597,12 @@ private fun fallbackForecast(city: String, days: Int, reason: String): WeatherRe
 }
 
 private suspend fun fetchOpenMeteo(city: String, days: Int): WeatherResult = withContext(Dispatchers.IO) {
-    val cleanCity = city.trim().ifBlank { "Paris" }
+    val cleanCity = city.trim()
+    if (cleanCity.isBlank()) {
+        return@withContext fallbackForecast("Destination", days, "destination non renseignée")
+    }
     try {
-        val point = geocodeCity(cleanCity) ?: return@withContext fallbackForecast(cleanCity, days, "ville introuvable")
+        val point = geocodeCity(cleanCity) ?: return@withContext fallbackForecast(cleanCity, days, "lieu non trouvé")
         val forecastJson = httpGetJson(
             "https://api.open-meteo.com/v1/forecast?latitude=${point.lat}&longitude=${point.lon}&daily=temperature_2m_max,temperature_2m_min&timezone=auto"
         )
@@ -818,18 +637,23 @@ private suspend fun fetchOpenMeteo(city: String, days: Int): WeatherResult = wit
 
 private fun buildShareText(
     headerInfo: String,
+    departureDate: String,
+    returnDate: String,
+    transportDetails: String,
     totalWeightKg: Double,
     remainingWeightKg: Double,
     weather: WeatherResult?,
-    roadSummary: RoadSummary?,
     items: List<PackingItem>
 ): String {
     val sb = StringBuilder()
-    sb.appendLine("Valise Météo — $headerInfo")
-    sb.appendLine("Poids total : ${String.format(Locale.FRANCE, "%.2f", totalWeightKg)} kg (reste : ${String.format(Locale.FRANCE, "%.2f", remainingWeightKg)} kg)")
-    if (roadSummary != null) {
-        sb.appendLine("Trajet : ${roadSummary.depName} -> ${roadSummary.arrName} (${roadSummary.distanceKm} km, ${formatDurationHours(roadSummary.durationHours)}, essence ~${roadSummary.fuelCostEur.roundToInt()}€, péage ~${roadSummary.tollCostEur.roundToInt()}€)")
+    sb.appendLine("Valise & Météo — $headerInfo")
+    if (departureDate.isNotBlank() || returnDate.isNotBlank()) {
+        sb.appendLine("Dates : ${departureDate.ifBlank { "?" }} -> ${returnDate.ifBlank { "?" }}")
     }
+    if (transportDetails.isNotBlank()) {
+        sb.appendLine(transportDetails)
+    }
+    sb.appendLine("Poids total : ${String.format(Locale.FRANCE, "%.2f", totalWeightKg)} kg (reste : ${String.format(Locale.FRANCE, "%.2f", remainingWeightKg)} kg)")
     if (weather != null && weather.days.isNotEmpty()) {
         sb.appendLine("Météo (${weather.cityName}) :")
         weather.days.forEach { d ->
@@ -849,29 +673,29 @@ private fun buildShareText(
 fun ValiseMeteoScreen() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val saved = remember { loadTripState(context) }
+    val saved = remember { loadActiveState(context) }
 
     var destination by remember { mutableStateOf(saved?.destination ?: "Nice") }
     var departureCity by remember { mutableStateOf(saved?.departureCity ?: "Paris") }
+    var departureDate by remember { mutableStateOf(saved?.departureDate ?: "") }
+    var returnDate by remember { mutableStateOf(saved?.returnDate ?: "") }
     var departureTime by remember { mutableStateOf(saved?.departureTime ?: "") }
     var transportNumber by remember { mutableStateOf(saved?.transportNumber ?: "") }
-    var rapidApiKey by remember { mutableStateOf(saved?.rapidApiKey ?: "") }
-    var sncfApiKey by remember { mutableStateOf(saved?.sncfApiKey ?: "") }
+    var terminalOrPlatform by remember { mutableStateOf(saved?.terminalOrPlatform ?: "") }
     var daysText by remember { mutableStateOf(saved?.daysText ?: "5") }
     var maxWeightKgText by remember { mutableStateOf(saved?.maxWeightKgText ?: "") }
     var setting by remember { mutableStateOf(saved?.setting ?: TripSetting.MER) }
-    var transport by remember { mutableStateOf(saved?.transport ?: TransportMode.TRAIN) }
+    var transport by remember { mutableStateOf(saved?.transport ?: TransportMode.AVION) }
     var newItemName by remember { mutableStateOf("") }
     var newItemWeightKgText by remember { mutableStateOf("") }
     var headerInfo by remember {
-        mutableStateOf(saved?.headerInfo ?: "5 jour(s) à Nice • Mer / Plage • Train")
+        mutableStateOf(saved?.headerInfo ?: "5 jour(s) à Nice • ${TripSetting.MER.display} • ${TransportMode.AVION.display}")
     }
     var weather by remember { mutableStateOf<WeatherResult?>(null) }
     var roadSummary by remember { mutableStateOf<RoadSummary?>(null) }
-    var flightSummary by remember { mutableStateOf<FlightSummary?>(null) }
-    var trainSummary by remember { mutableStateOf<TrainSummary?>(null) }
     var isLoadingWeather by remember { mutableStateOf(false) }
 
+    var showSettingDialog by remember { mutableStateOf(false) }
     var editingIndex by remember { mutableStateOf<Int?>(null) }
     var editingWeightText by remember { mutableStateOf("") }
 
@@ -881,31 +705,90 @@ fun ValiseMeteoScreen() {
         }
     }
 
+    val savedTrips = remember {
+        mutableStateListOf<SavedTripPlan>().apply {
+            if (saved != null) addAll(saved.savedTrips)
+        }
+    }
+
     val checkedCount = items.count { it.checked }
     val totalWeightKg = items.sumOf { it.weightKg }
     val remainingWeightKg = items.filterNot { it.checked }.sumOf { it.weightKg }
     val parsedLimitKg = maxWeightKgText.replace(",", ".").toDoubleOrNull()?.takeIf { it > 0.0 }
 
     LaunchedEffect(
-        destination, departureCity, departureTime, transportNumber, rapidApiKey, sncfApiKey,
-        daysText, maxWeightKgText, setting, transport, headerInfo, items.toList()
+        destination, departureCity, departureDate, returnDate, departureTime,
+        transportNumber, terminalOrPlatform, daysText, maxWeightKgText,
+        setting, transport, headerInfo, items.toList(), savedTrips.toList()
     ) {
-        saveTripState(
+        saveActiveState(
             context = context,
-            state = SavedTripState(
+            state = ActiveAppState(
                 destination = destination,
                 departureCity = departureCity,
+                departureDate = departureDate,
+                returnDate = returnDate,
                 departureTime = departureTime,
                 transportNumber = transportNumber,
-                rapidApiKey = rapidApiKey,
-                sncfApiKey = sncfApiKey,
+                terminalOrPlatform = terminalOrPlatform,
                 daysText = daysText,
                 maxWeightKgText = maxWeightKgText,
                 setting = setting,
                 transport = transport,
                 headerInfo = headerInfo,
-                items = items.toList()
+                items = items.toList(),
+                savedTrips = savedTrips.toList()
             )
+        )
+    }
+
+    // Fenêtre modale de choix du cadre identique au site Google Sites
+    if (showSettingDialog) {
+        AlertDialog(
+            onDismissRequest = { showSettingDialog = false },
+            containerColor = DarkDialogBg,
+            titleContentColor = Color.White,
+            textContentColor = Color.White,
+            title = { Text("Cadre du séjour") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    TripSetting.entries.forEach { option ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    setting = option
+                                    showSettingDialog = false
+                                }
+                                .padding(vertical = 8.dp, horizontal = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = option.display,
+                                color = Color.White,
+                                fontSize = 18.sp
+                            )
+                            RadioButton(
+                                selected = setting == option,
+                                onClick = {
+                                    setting = option
+                                    showSettingDialog = false
+                                },
+                                colors = RadioButtonDefaults.colors(
+                                    selectedColor = SkyTopColor,
+                                    unselectedColor = Color.LightGray
+                                )
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showSettingDialog = false }) {
+                    Text("Fermer", color = SkyTopColor)
+                }
+            }
         )
     }
 
@@ -951,98 +834,98 @@ fun ValiseMeteoScreen() {
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .padding(16.dp),
+            .background(Brush.verticalGradient(listOf(SkyTopColor, SkyBottomColor)))
+            .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // Carte principale blanche style Google Sites
         item {
-            Text(
-                text = "Valise Météo",
-                style = MaterialTheme.typography.headlineMedium
-            )
-            Text(
-                text = "Check-list interactive • $checkedCount/${items.size} cochés • Sauvegarde auto",
-                style = MaterialTheme.typography.bodyMedium
-            )
-        }
-
-        item {
-            OutlinedTextField(
-                value = destination,
-                onValueChange = { updated ->
-                    destination = updated
-                    detectSetting(updated)?.let { setting = it }
-                },
-                label = { Text("Destination") },
+            Card(
                 modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
-        }
-
-        item {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 3.dp)
             ) {
-                OutlinedTextField(
-                    value = daysText,
-                    onValueChange = { daysText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Nombre de jours") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                )
-                OutlinedTextField(
-                    value = maxWeightKgText,
-                    onValueChange = { maxWeightKgText = it },
-                    label = { Text("Limite kg (opt.)") },
-                    modifier = Modifier.weight(1f),
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                )
-            }
-        }
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    // Bannière sombre en-tête identique au site
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(14.dp),
+                        color = BannerDarkColor
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "🥾✈️🚆🚗 Modes Randonnée – Avion – Train – Voiture\nValise & Météo",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp
+                            )
+                            Text(
+                                text = "Tous modes : Mer, Montagne, Ville, Rando, Road-trip. Météo montagne, sac 8-12kg, bivouac, hydratation, terminal/quai, temps de route voiture/train et voyages mémorisés.",
+                                color = Color(0xFFCBD5E1),
+                                fontSize = 11.sp
+                            )
+                        }
+                    }
 
-        item {
-            Text(
-                text = "Cadre du séjour",
-                style = MaterialTheme.typography.labelLarge
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                TripSetting.entries.forEach { option ->
-                    FilterChip(
-                        selected = setting == option,
-                        onClick = { setting = option },
-                        label = { Text(option.label) }
+                    // Destination + Cadre du séjour
+                    OutlinedTextField(
+                        value = destination,
+                        onValueChange = { updated ->
+                            destination = updated
+                            detectSetting(updated)?.let { setting = it }
+                        },
+                        label = { Text("VILLE OU AÉROPORT DE DESTINATION") },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
                     )
-                }
-            }
-        }
 
-        item {
-            Text(
-                text = "Mode de transport",
-                style = MaterialTheme.typography.labelLarge
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp)
-            ) {
-                TransportMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = transport == mode,
-                        onClick = { transport = mode },
-                        label = { Text(mode.label) }
+                    OutlinedButton(
+                        onClick = { showSettingDialog = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("CADRE : ${setting.display}", color = BannerDarkColor)
+                            Text("Changer ▼", color = PrimaryBlueColor, fontSize = 12.sp)
+                        }
+                    }
+
+                    // Mode de transport
+                    Text(
+                        text = "MODE DE TRANSPORT",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF475569),
+                        fontWeight = FontWeight.SemiBold
                     )
-                }
-            }
-        }
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        TransportMode.entries.forEach { mode ->
+                            FilterChip(
+                                selected = transport == mode,
+                                onClick = { transport = mode },
+                                label = { Text(mode.display) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PrimaryBlueColor,
+                                    selectedLabelColor = Color.White
+                                )
+                            )
+                        }
+                    }
 
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (transport == TransportMode.VOITURE || transport == TransportMode.TRAIN) {
+                    // Renseignements spécifiques Avion / Train / Voiture (mémorisés)
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1051,7 +934,13 @@ fun ValiseMeteoScreen() {
                             value = departureCity,
                             onValueChange = { departureCity = it },
                             label = {
-                                Text(if (transport == TransportMode.TRAIN) "Gare / ville départ" else "Ville de départ")
+                                Text(
+                                    when (transport) {
+                                        TransportMode.AVION -> "Aéroport départ"
+                                        TransportMode.TRAIN -> "Gare départ"
+                                        TransportMode.VOITURE -> "Ville départ"
+                                    }
+                                )
                             },
                             modifier = Modifier.weight(1f),
                             singleLine = true
@@ -1059,256 +948,395 @@ fun ValiseMeteoScreen() {
                         OutlinedTextField(
                             value = departureTime,
                             onValueChange = { departureTime = it },
-                            label = { Text("Heure (ex. 08:30)") },
-                            modifier = Modifier.width(132.dp),
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text)
+                            label = { Text("Heure (ex. 10:15)") },
+                            modifier = Modifier.width(136.dp),
+                            singleLine = true
                         )
                     }
-                }
-                if (transport == TransportMode.AVION || transport == TransportMode.TRAIN) {
+
+                    if (transport == TransportMode.AVION || transport == TransportMode.TRAIN) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            OutlinedTextField(
+                                value = transportNumber,
+                                onValueChange = { transportNumber = it.uppercase(Locale.FRANCE) },
+                                label = {
+                                    Text(if (transport == TransportMode.AVION) "N° de vol (ex. AF7702)" else "N° de train (ex. 6173)")
+                                },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true
+                            )
+                            OutlinedTextField(
+                                value = terminalOrPlatform,
+                                onValueChange = { terminalOrPlatform = it },
+                                label = {
+                                    Text(if (transport == TransportMode.AVION) "Terminal / Porte" else "Quai / Voiture")
+                                },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true
+                            )
+                        }
+                    }
+
+                    // Dates de départ et retour
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedTextField(
-                            value = transportNumber,
-                            onValueChange = { transportNumber = it.uppercase(Locale.FRANCE) },
-                            label = {
-                                Text(if (transport == TransportMode.AVION) "N° de vol (ex. AF1234)" else "N° de train (opt.)")
-                            },
+                            value = departureDate,
+                            onValueChange = { departureDate = it },
+                            label = { Text("Date départ (JJ/MM/AAAA)") },
                             modifier = Modifier.weight(1f),
                             singleLine = true
                         )
-                        if (transport == TransportMode.AVION) {
-                            OutlinedTextField(
-                                value = departureTime,
-                                onValueChange = { departureTime = it },
-                                label = { Text("Décollage (ex. 14:35)") },
-                                modifier = Modifier.width(142.dp),
-                                singleLine = true
-                            )
+                        OutlinedTextField(
+                            value = returnDate,
+                            onValueChange = { returnDate = it },
+                            label = { Text("Date retour (JJ/MM/AAAA)") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                    }
+
+                    // Nombre de jours + Poids max
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = daysText,
+                            onValueChange = { daysText = it.filter { ch -> ch.isDigit() } },
+                            label = { Text("Nombre de jours") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        )
+                        OutlinedTextField(
+                            value = maxWeightKgText,
+                            onValueChange = { maxWeightKgText = it },
+                            label = { Text("Poids max soute (kg)") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                        )
+                    }
+
+                    // Bouton principal bleu identique au site
+                    Button(
+                        onClick = {
+                            val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                            daysText = d.toString()
+                            val destLabel = destination.trim().ifBlank { "Destination" }
+                            headerInfo = "$d jour(s) à $destLabel • ${setting.display} • ${transport.display}"
+                            items.clear()
+                            items.addAll(buildDefaultItems(d, setting))
+
+                            isLoadingWeather = true
+                            scope.launch {
+                                val wRes = fetchOpenMeteo(destination, d)
+                                weather = wRes
+                                roadSummary = if (transport == TransportMode.VOITURE || transport == TransportMode.TRAIN) {
+                                    computeRoadSummary(departureCity, wRes.cityName, departureTime)
+                                } else {
+                                    null
+                                }
+                                isLoadingWeather = false
+                            }
+                        },
+                        enabled = !isLoadingWeather,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlueColor)
+                    ) {
+                        Text(
+                            text = if (isLoadingWeather) "Calcul & météo en cours..." else "Générer ma check-list & météo",
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(vertical = 4.dp)
+                        )
+                    }
+
+                    // Bouton pour sauvegarder ce voyage dans le carnet en mémoire
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val destLabel = destination.trim().ifBlank { "Destination" }
+                                val datePart = departureDate.trim().takeIf { it.isNotBlank() }?.let { " ($it)" } ?: ""
+                                val numPart = transportNumber.trim().takeIf { it.isNotBlank() }?.let { " • $it" } ?: ""
+                                val planTitle = "${transport.emoji} $destLabel$datePart$numPart"
+                                savedTrips.add(
+                                    0,
+                                    SavedTripPlan(
+                                        id = UUID.randomUUID().toString(),
+                                        title = planTitle,
+                                        destination = destination,
+                                        departureCity = departureCity,
+                                        departureDate = departureDate,
+                                        returnDate = returnDate,
+                                        departureTime = departureTime,
+                                        transportNumber = transportNumber,
+                                        terminalOrPlatform = terminalOrPlatform,
+                                        daysText = daysText,
+                                        maxWeightKgText = maxWeightKgText,
+                                        setting = setting,
+                                        transport = transport,
+                                        items = items.toList()
+                                    )
+                                )
+                            },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("💾 Garder ce voyage en mémoire", fontSize = 12.sp)
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                                items.clear()
+                                items.addAll(buildDefaultItems(d, setting))
+                            },
+                            shape = RoundedCornerShape(10.dp)
+                        ) {
+                            Text("Reset liste", fontSize = 12.sp)
                         }
                     }
-                }
-                if (transport == TransportMode.AVION) {
-                    OutlinedTextField(
-                        value = rapidApiKey,
-                        onValueChange = { rapidApiKey = it },
-                        label = { Text("Clé RapidAPI AeroDataBox (surcharge)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-                }
-                if (transport == TransportMode.TRAIN) {
-                    OutlinedTextField(
-                        value = sncfApiKey,
-                        onValueChange = { sncfApiKey = it },
-                        label = { Text("Clé API SNCF (surcharge)") },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
                 }
             }
         }
 
+        // Section Mes voyages prévus en mémoire
+        if (savedTrips.isNotEmpty()) {
+            item {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = "📅 Voyages prévus en mémoire (${savedTrips.size})",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = BannerDarkColor
+                        )
+                        savedTrips.forEachIndexed { tIdx, trip ->
+                            Surface(
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp),
+                                color = SoftCardColor
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .clickable {
+                                                destination = trip.destination
+                                                departureCity = trip.departureCity
+                                                departureDate = trip.departureDate
+                                                returnDate = trip.returnDate
+                                                departureTime = trip.departureTime
+                                                transportNumber = trip.transportNumber
+                                                terminalOrPlatform = trip.terminalOrPlatform
+                                                daysText = trip.daysText
+                                                maxWeightKgText = trip.maxWeightKgText
+                                                setting = trip.setting
+                                                transport = trip.transport
+                                                headerInfo = "${trip.daysText} jour(s) à ${trip.destination} • ${trip.setting.display} • ${trip.transport.display}"
+                                                if (trip.items.isNotEmpty()) {
+                                                    items.clear()
+                                                    items.addAll(trip.items)
+                                                }
+                                            }
+                                    ) {
+                                        Text(
+                                            text = trip.title,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 14.sp,
+                                            color = PrimaryBlueColor
+                                        )
+                                        val sub = buildString {
+                                            if (trip.departureCity.isNotBlank()) append("Départ : ${trip.departureCity}")
+                                            if (trip.departureTime.isNotBlank()) append(" à ${trip.departureTime}")
+                                            if (trip.terminalOrPlatform.isNotBlank()) append(" • ${trip.terminalOrPlatform}")
+                                        }
+                                        if (sub.isNotBlank()) {
+                                            Text(text = sub, fontSize = 12.sp, color = Color(0xFF475569))
+                                        }
+                                        Text(
+                                            text = "Toucher pour charger ce voyage",
+                                            fontSize = 11.sp,
+                                            color = Color(0xFF64748B)
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = {
+                                            if (tIdx in savedTrips.indices) {
+                                                savedTrips.removeAt(tIdx)
+                                            }
+                                        }
+                                    ) {
+                                        Text("Suppr.", color = Color(0xFFDC2626), fontSize = 12.sp)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Carte mémo Transport (Avion / Train / Voiture)
         item {
-            Row(
+            Card(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
             ) {
-                Button(
-                    onClick = {
-                        val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
-                        daysText = d.toString()
-                        val destLabel = destination.trim().ifBlank { "Destination" }
-                        headerInfo = "$d jour(s) à $destLabel • ${setting.label} • ${transport.label}"
-                        items.clear()
-                        items.addAll(buildDefaultItems(d, setting))
-
-                        isLoadingWeather = true
-                        scope.launch {
-                            val wRes = fetchOpenMeteo(destLabel, d)
-                            weather = wRes
-
-                            val rRes = if (transport == TransportMode.VOITURE || transport == TransportMode.TRAIN) {
-                                computeRoadSummary(departureCity, wRes.cityName, departureTime)
-                            } else {
-                                null
-                            }
-                            roadSummary = rRes
-                            flightSummary = if (transport == TransportMode.AVION) {
-                                fetchFlightSummary(transportNumber, departureTime, wRes.cityName, rapidApiKey)
-                            } else {
-                                null
-                            }
-                            trainSummary = if (transport == TransportMode.TRAIN) {
-                                fetchTrainSummary(
-                                    trainRaw = transportNumber,
-                                    depCity = departureCity,
-                                    depTime = departureTime,
-                                    destination = wRes.cityName,
-                                    roadSummary = rRes,
-                                    customSncfApiKey = sncfApiKey
+                Column(
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    when (transport) {
+                        TransportMode.AVION -> {
+                            val vol = transportNumber.trim().ifBlank { "Vol à préciser" }
+                            val dep = departureCity.trim().ifBlank { "Aéroport de départ" }
+                            Text(
+                                text = "✈️ Mémo Vol : $vol ($dep -> ${destination.ifBlank { "Destination" }})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = buildString {
+                                    if (departureDate.isNotBlank()) append("Date : $departureDate • ")
+                                    append("Décollage : ${departureTime.ifBlank { "à préciser" }}")
+                                    if (terminalOrPlatform.isNotBlank()) append(" • Terminal/Porte : $terminalOrPlatform")
+                                },
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = "Porte d'embarquement confirmée sur les écrans (~2h avant le départ).",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF475569)
+                            )
+                        }
+                        TransportMode.TRAIN -> {
+                            val num = transportNumber.trim().takeIf { it.isNotBlank() }?.let { "Train $it" } ?: "Train"
+                            val gare = departureCity.trim().ifBlank { "Gare de départ" }
+                            val estDur = roadSummary?.let { " • Durée estimée : ~${formatDurationHours(it.durationHours * 0.7)}" } ?: ""
+                            Text(
+                                text = "🚆 Mémo $num ($gare -> ${destination.ifBlank { "Destination" }})",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = buildString {
+                                    if (departureDate.isNotBlank()) append("Date : $departureDate • ")
+                                    append("Départ : ${departureTime.ifBlank { "à préciser" }}")
+                                    if (terminalOrPlatform.isNotBlank()) append(" • Quai/Voiture : $terminalOrPlatform")
+                                    append(estDur)
+                                },
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                            Text(
+                                text = "Quai annoncé généralement ~20 min avant — vérifiez les écrans en gare.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = Color(0xFF475569)
+                            )
+                        }
+                        TransportMode.VOITURE -> {
+                            Text(
+                                text = "🚗 Trajet voiture : ${departureCity.ifBlank { "Départ" }} -> ${destination.ifBlank { "Destination" }}",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold
+                            )
+                            val r = roadSummary
+                            if (r != null) {
+                                val modeTag = if (r.isEstimated) "estimé" else "itinéraire"
+                                Text(
+                                    text = "${r.distanceKm} km ($modeTag) • Temps : ${formatDurationHours(r.durationHours)}" +
+                                        (r.arrivalTimeFormatted?.let { " • Arrivée ~ $it" } ?: ""),
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "Essence estimée : ~${r.fuelCostEur.roundToInt()} € • Péage (France) : ~${r.tollCostEur.roundToInt()} €",
+                                    style = MaterialTheme.typography.bodyMedium
+                                )
+                                Text(
+                                    text = "Pauses conseillées : toutes les 2h (${r.breakCount} pause(s) recommandée(s)).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF475569)
                                 )
                             } else {
-                                null
+                                Text(
+                                    text = "Appuyez sur « Générer ma check-list & météo » pour calculer la distance, l'essence et les pauses.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color(0xFF475569)
+                                )
                             }
-                            isLoadingWeather = false
-                        }
-                    },
-                    enabled = !isLoadingWeather,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Text(if (isLoadingWeather) "Calcul & météo..." else "Générer la check-list & météo")
-                }
-
-                OutlinedButton(
-                    onClick = {
-                        val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
-                        items.clear()
-                        items.addAll(buildDefaultItems(d, setting))
-                    }
-                ) {
-                    Text("Réinitialiser")
-                }
-            }
-        }
-
-        flightSummary?.let { f ->
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = "Vol ${f.flightNumber} • ${f.depAirport} -> ${f.destination}",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = buildString {
-                                append("Terminal : ${f.terminalLabel}")
-                                f.gateLabel?.let { append(" • Porte : $it") }
-                                append(" • Décollage : ${f.departureTime}")
-                            },
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            text = "Porte d'embarquement confirmée sur les écrans (~2h avant le départ) • ${f.sourceLabel}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-            }
-        }
-
-        trainSummary?.let { t ->
-            item {
-                Card(modifier = Modifier.fillMaxWidth()) {
-                    Column(
-                        modifier = Modifier.padding(12.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        val titlePrefix = t.trainNumber?.let { "Train $it • " } ?: "Train • "
-                        Text(
-                            text = "$titlePrefix${t.depStation} -> ${t.destination}",
-                            style = MaterialTheme.typography.titleSmall
-                        )
-                        Text(
-                            text = buildString {
-                                append("Départ : ${t.departureTime}")
-                                t.platformLabel?.let { append(" • Quai : $it") }
-                                t.estimatedTrainDurationText?.let { append(" • Durée estimée : ~$it") }
-                            },
-                            style = MaterialTheme.typography.bodyMedium
-                        )
-                        Text(
-                            text = "Quai annoncé généralement ~20 min avant — vérifiez les écrans en gare • ${t.sourceLabel}",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
-                }
-            }
-        }
-
-        roadSummary?.let { r ->
-            if (transport == TransportMode.VOITURE) {
-                item {
-                    Card(modifier = Modifier.fillMaxWidth()) {
-                        Column(
-                            modifier = Modifier.padding(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            val modeTag = if (r.isEstimated) "estimé" else "itinéraire"
-                            Text(
-                                text = "Trajet voiture : ${r.depName} -> ${r.arrName}",
-                                style = MaterialTheme.typography.titleSmall
-                            )
-                            Text(
-                                text = "${r.distanceKm} km ($modeTag) • Temps : ${formatDurationHours(r.durationHours)}" +
-                                    (r.arrivalTimeFormatted?.let { " • Arrivée ~ $it" } ?: ""),
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Text(
-                                text = "Essence estimée : ~${r.fuelCostEur.roundToInt()} € • Péage (France) : ~${r.tollCostEur.roundToInt()} €",
-                                style = MaterialTheme.typography.bodyMedium
-                            )
-                            Text(
-                                text = "Pauses conseillées : toutes les 2h (${r.breakCount} pause(s) recommandée(s) sur le trajet).",
-                                style = MaterialTheme.typography.bodySmall
-                            )
                         }
                     }
                 }
             }
         }
 
+        // Conseils Rando / Montagne
         if (setting == TripSetting.RANDONNEE || setting == TripSetting.MONTAGNE) {
             item {
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = AccentMintColor)
+                ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "Conseils Randonnée & Montagne",
-                            style = MaterialTheme.typography.titleSmall
+                            text = "🏔️ Conseils Randonnée & Montagne",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
                         )
-                        Text(
-                            text = "• Sac conseillé : 8–12 kg max (6–8 kg sans bivouac).",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            text = "• Hydratation : 1,5 L mini + points d'eau / filtration.",
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                        Text(
-                            text = "• Altitude : ~-6 °C par 1 000 m, départ matinal conseillé (risque d'orages l'après-midi).",
-                            style = MaterialTheme.typography.bodySmall
-                        )
+                        Text("• Sac conseillé : 8–12 kg max (6–8 kg sans bivouac).", style = MaterialTheme.typography.bodySmall)
+                        Text("• Hydratation : 1,5 L mini + points d'eau / filtration.", style = MaterialTheme.typography.bodySmall)
+                        Text("• Altitude : ~-6 °C par 1 000 m, départ matinal conseillé.", style = MaterialTheme.typography.bodySmall)
                     }
                 }
             }
         }
 
+        // Météo
         weather?.let { w ->
             item {
-                Card(modifier = Modifier.fillMaxWidth()) {
+                Card(
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(16.dp),
+                    colors = CardDefaults.cardColors(containerColor = Color.White)
+                ) {
                     Column(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = if (w.fromApi) "Météo Open-Meteo — ${w.cityName}" else "Météo — ${w.cityName}",
-                            style = MaterialTheme.typography.titleSmall
+                            text = if (w.fromApi) "🌤️ Météo Open-Meteo — ${w.cityName}" else "🌤️ Météo — ${w.cityName}",
+                            style = MaterialTheme.typography.titleSmall,
+                            fontWeight = FontWeight.Bold
                         )
-                        w.note?.let { noteText ->
-                            Text(
-                                text = noteText,
-                                style = MaterialTheme.typography.bodySmall
-                            )
-                        }
+                        w.note?.let { Text(text = it, style = MaterialTheme.typography.bodySmall) }
                         w.days.forEach { day ->
                             Text(
                                 text = "${day.date} : ${day.tMin}°C min / ${day.tMax}°C max",
@@ -1320,47 +1348,58 @@ fun ValiseMeteoScreen() {
             }
         }
 
+        // Résumé poids + partage + ajout article
         item {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(16.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
                 Column(
-                    modifier = Modifier.padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                    modifier = Modifier.padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = headerInfo,
-                        style = MaterialTheme.typography.titleSmall
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = transport.tip,
-                        style = MaterialTheme.typography.bodySmall
-                    )
-                    Text(
-                        text = "Poids total : ${String.format(Locale.FRANCE, "%.2f", totalWeightKg)} kg • Restant : ${String.format(Locale.FRANCE, "%.2f", remainingWeightKg)} kg",
+                        text = "Check-list : $checkedCount/${items.size} cochés • Poids total : ${String.format(Locale.FRANCE, "%.2f", totalWeightKg)} kg • Reste : ${String.format(Locale.FRANCE, "%.2f", remainingWeightKg)} kg",
                         style = MaterialTheme.typography.bodyMedium
                     )
                     parsedLimitKg?.let { limit ->
                         val over = totalWeightKg > limit
                         Text(
                             text = if (over) {
-                                "Dépasse la limite de ${String.format(Locale.FRANCE, "%.1f", limit)} kg (+${String.format(Locale.FRANCE, "%.2f", totalWeightKg - limit)} kg)"
+                                "⚠️ Dépasse la limite de ${String.format(Locale.FRANCE, "%.1f", limit)} kg (+${String.format(Locale.FRANCE, "%.2f", totalWeightKg - limit)} kg)"
                             } else {
-                                "Dans la limite de ${String.format(Locale.FRANCE, "%.1f", limit)} kg"
+                                "✅ Dans la limite de ${String.format(Locale.FRANCE, "%.1f", limit)} kg"
                             },
-                            style = MaterialTheme.typography.labelLarge
+                            style = MaterialTheme.typography.labelLarge,
+                            color = if (over) Color(0xFFDC2626) else Color(0xFF16A34A)
                         )
                     }
+
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         OutlinedButton(
                             onClick = {
+                                val transportLine = when (transport) {
+                                    TransportMode.AVION -> "Avion : ${transportNumber.ifBlank { "vol" }} • Départ ${departureCity.ifBlank { "?" }} à ${departureTime.ifBlank { "?" }} ${if (terminalOrPlatform.isNotBlank()) "($terminalOrPlatform)" else ""}"
+                                    TransportMode.TRAIN -> "Train : ${transportNumber.ifBlank { "train" }} • Gare ${departureCity.ifBlank { "?" }} à ${departureTime.ifBlank { "?" }} ${if (terminalOrPlatform.isNotBlank()) "($terminalOrPlatform)" else ""}"
+                                    TransportMode.VOITURE -> "Voiture : ${departureCity.ifBlank { "?" }} -> ${destination.ifBlank { "?" }}"
+                                }
                                 val text = buildShareText(
                                     headerInfo = headerInfo,
+                                    departureDate = departureDate,
+                                    returnDate = returnDate,
+                                    transportDetails = transportLine,
                                     totalWeightKg = totalWeightKg,
                                     remainingWeightKg = remainingWeightKg,
                                     weather = weather,
-                                    roadSummary = roadSummary,
                                     items = items.toList()
                                 )
                                 val sendIntent = Intent(Intent.ACTION_SEND).apply {
@@ -1373,77 +1412,65 @@ fun ValiseMeteoScreen() {
                             Text("Partager")
                         }
                         if (checkedCount > 0) {
-                            OutlinedButton(
-                                onClick = {
-                                    items.removeAll { it.checked }
-                                }
-                            ) {
+                            OutlinedButton(onClick = { items.removeAll { it.checked } }) {
                                 Text("Retirer cochés ($checkedCount)")
                             }
                         }
                     }
-                }
-            }
-        }
 
-        item {
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = newItemName,
-                        onValueChange = { newItemName = it },
-                        label = { Text("Ajouter un article") },
-                        modifier = Modifier.weight(1f),
-                        singleLine = true
-                    )
-                    OutlinedTextField(
-                        value = newItemWeightKgText,
-                        onValueChange = { newItemWeightKgText = it },
-                        label = { Text("kg") },
-                        modifier = Modifier.width(82.dp),
-                        singleLine = true,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                    )
-                    OutlinedButton(
-                        onClick = {
-                            val trimmed = newItemName.trim()
-                            if (trimmed.isNotEmpty()) {
-                                val parsedKg = newItemWeightKgText.replace(",", ".").toDoubleOrNull()
-                                val finalWeight = if (parsedKg != null && parsedKg > 0.0) {
-                                    parsedKg
-                                } else {
-                                    estimateItemWeightKg(trimmed)
-                                }
-                                items.add(PackingItem(name = trimmed, weightKg = finalWeight, checked = false))
-                                newItemName = ""
-                                newItemWeightKgText = ""
-                            }
-                        }
+                    HorizontalDivider()
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("+")
+                        OutlinedTextField(
+                            value = newItemName,
+                            onValueChange = { newItemName = it },
+                            label = { Text("Ajouter un article") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true
+                        )
+                        OutlinedTextField(
+                            value = newItemWeightKgText,
+                            onValueChange = { newItemWeightKgText = it },
+                            label = { Text("kg") },
+                            modifier = Modifier.width(80.dp),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                        )
+                        Button(
+                            onClick = {
+                                val trimmed = newItemName.trim()
+                                if (trimmed.isNotEmpty()) {
+                                    val parsedKg = newItemWeightKgText.replace(",", ".").toDoubleOrNull()
+                                    val finalWeight = if (parsedKg != null && parsedKg > 0.0) {
+                                        parsedKg
+                                    } else {
+                                        estimateItemWeightKg(trimmed)
+                                    }
+                                    items.add(PackingItem(name = trimmed, weightKg = finalWeight, checked = false))
+                                    newItemName = ""
+                                    newItemWeightKgText = ""
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = PrimaryBlueColor)
+                        ) {
+                            Text("+")
+                        }
                     }
-                }
-                if (newItemName.trim().length >= 2) {
-                    val parsedKg = newItemWeightKgText.replace(",", ".").toDoubleOrNull()
-                    val previewKg = if (parsedKg != null && parsedKg > 0.0) {
-                        parsedKg
-                    } else {
-                        estimateItemWeightKg(newItemName.trim())
-                    }
-                    Text(
-                        text = "Estimation : ~${formatGramsOrKg(previewKg)} (${String.format(Locale.FRANCE, "%.2f", previewKg)} kg)",
-                        style = MaterialTheme.typography.bodySmall
-                    )
                 }
             }
         }
 
+        // Articles de la check-list
         itemsIndexed(items) { index, item ->
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White)
+            ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1471,6 +1498,7 @@ fun ValiseMeteoScreen() {
                     Text(
                         text = formatGramsOrKg(item.weightKg),
                         style = MaterialTheme.typography.labelLarge,
+                        color = PrimaryBlueColor,
                         modifier = Modifier
                             .padding(start = 6.dp)
                             .clickable {
@@ -1490,5 +1518,7 @@ fun ValiseMeteoScreen() {
                 }
             }
         }
+
+        item { Spacer(modifier = Modifier.height(16.dp)) }
     }
 }
