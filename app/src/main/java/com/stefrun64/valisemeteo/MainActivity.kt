@@ -74,7 +74,6 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
 
-// Palette fidèle au site Google Sites
 private val SkyTopColor = Color(0xFF93C5FD)
 private val SkyBottomColor = Color(0xFFDBEAFE)
 private val BannerDarkColor = Color(0xFF1E293B)
@@ -94,10 +93,10 @@ enum class TripSetting(val label: String, val emoji: String) {
     val display: String get() = "$label $emoji"
 }
 
-enum class TransportMode(val label: String, val emoji: String, val tip: String) {
-    AVION("Avion", "✈️", "Vérifiez les limites cabine/soute et le terminal avant le départ."),
-    TRAIN("Train", "🚆", "Quai annoncé généralement ~20 min avant — billet + pièce d'identité."),
-    VOITURE("Voiture", "🚗", "Coffre flexible — prévoyez une pause toutes les 2 heures.");
+enum class TransportMode(val label: String, val emoji: String) {
+    AVION("Avion", "✈️"),
+    TRAIN("Train", "🚆"),
+    VOITURE("Voiture", "🚗");
 
     val display: String get() = "$label $emoji"
 }
@@ -716,6 +715,12 @@ fun ValiseMeteoScreen() {
     val remainingWeightKg = items.filterNot { it.checked }.sumOf { it.weightKg }
     val parsedLimitKg = maxWeightKgText.replace(",", ".").toDoubleOrNull()?.takeIf { it > 0.0 }
 
+    fun syncHeader(newSetting: TripSetting = setting, newTransport: TransportMode = transport) {
+        val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val destLabel = destination.trim().ifBlank { "Destination" }
+        headerInfo = "$d jour(s) à $destLabel • ${newSetting.display} • ${newTransport.display}"
+    }
+
     LaunchedEffect(
         destination, departureCity, departureDate, returnDate, departureTime,
         transportNumber, terminalOrPlatform, daysText, maxWeightKgText,
@@ -742,7 +747,6 @@ fun ValiseMeteoScreen() {
         )
     }
 
-    // Fenêtre modale de choix du cadre identique au site Google Sites
     if (showSettingDialog) {
         AlertDialog(
             onDismissRequest = { showSettingDialog = false },
@@ -758,6 +762,7 @@ fun ValiseMeteoScreen() {
                                 .fillMaxWidth()
                                 .clickable {
                                     setting = option
+                                    syncHeader(newSetting = option)
                                     showSettingDialog = false
                                 }
                                 .padding(vertical = 8.dp, horizontal = 4.dp),
@@ -773,6 +778,7 @@ fun ValiseMeteoScreen() {
                                 selected = setting == option,
                                 onClick = {
                                     setting = option
+                                    syncHeader(newSetting = option)
                                     showSettingDialog = false
                                 },
                                 colors = RadioButtonDefaults.colors(
@@ -838,7 +844,6 @@ fun ValiseMeteoScreen() {
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Carte principale blanche style Google Sites
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -850,7 +855,6 @@ fun ValiseMeteoScreen() {
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // Bannière sombre en-tête identique au site
                     Surface(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(14.dp),
@@ -867,19 +871,19 @@ fun ValiseMeteoScreen() {
                                 fontSize = 16.sp
                             )
                             Text(
-                                text = "Tous modes : Mer, Montagne, Ville, Rando, Road-trip. Météo montagne, sac 8-12kg, bivouac, hydratation, terminal/quai, temps de route voiture/train et voyages mémorisés.",
+                                text = "Champs et infos adaptés au transport choisi (Avion, Train, Voiture), météo, poids et voyages mémorisés.",
                                 color = Color(0xFFCBD5E1),
                                 fontSize = 11.sp
                             )
                         }
                     }
 
-                    // Destination + Cadre du séjour
                     OutlinedTextField(
                         value = destination,
                         onValueChange = { updated ->
                             destination = updated
                             detectSetting(updated)?.let { setting = it }
+                            syncHeader()
                         },
                         label = { Text("VILLE OU AÉROPORT DE DESTINATION") },
                         modifier = Modifier.fillMaxWidth(),
@@ -901,7 +905,6 @@ fun ValiseMeteoScreen() {
                         }
                     }
 
-                    // Mode de transport
                     Text(
                         text = "MODE DE TRANSPORT",
                         style = MaterialTheme.typography.labelMedium,
@@ -915,7 +918,13 @@ fun ValiseMeteoScreen() {
                         TransportMode.entries.forEach { mode ->
                             FilterChip(
                                 selected = transport == mode,
-                                onClick = { transport = mode },
+                                onClick = {
+                                    if (transport != mode) {
+                                        transport = mode
+                                        roadSummary = null
+                                        syncHeader(newTransport = mode)
+                                    }
+                                },
                                 label = { Text(mode.display) },
                                 colors = FilterChipDefaults.filterChipColors(
                                     selectedContainerColor = PrimaryBlueColor,
@@ -925,62 +934,113 @@ fun ValiseMeteoScreen() {
                         }
                     }
 
-                    // Renseignements spécifiques Avion / Train / Voiture (mémorisés)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = departureCity,
-                            onValueChange = { departureCity = it },
-                            label = {
-                                Text(
-                                    when (transport) {
-                                        TransportMode.AVION -> "Aéroport départ"
-                                        TransportMode.TRAIN -> "Gare départ"
-                                        TransportMode.VOITURE -> "Ville départ"
-                                    }
+                    // Champs strictement adaptés au moyen de transport sélectionné
+                    when (transport) {
+                        TransportMode.AVION -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = departureCity,
+                                    onValueChange = { departureCity = it },
+                                    label = { Text("Aéroport de départ") },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true
                                 )
-                            },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true
-                        )
-                        OutlinedTextField(
-                            value = departureTime,
-                            onValueChange = { departureTime = it },
-                            label = { Text("Heure (ex. 10:15)") },
-                            modifier = Modifier.width(136.dp),
-                            singleLine = true
-                        )
-                    }
+                                OutlinedTextField(
+                                    value = departureTime,
+                                    onValueChange = { departureTime = it },
+                                    label = { Text("Décollage (ex. 10:15)") },
+                                    modifier = Modifier.width(142.dp),
+                                    singleLine = true
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = transportNumber,
+                                    onValueChange = { transportNumber = it.uppercase(Locale.FRANCE) },
+                                    label = { Text("N° de vol (ex. AF7702)") },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true
+                                )
+                                OutlinedTextField(
+                                    value = terminalOrPlatform,
+                                    onValueChange = { terminalOrPlatform = it },
+                                    label = { Text("Terminal / Porte") },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true
+                                )
+                            }
+                        }
 
-                    if (transport == TransportMode.AVION || transport == TransportMode.TRAIN) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            OutlinedTextField(
-                                value = transportNumber,
-                                onValueChange = { transportNumber = it.uppercase(Locale.FRANCE) },
-                                label = {
-                                    Text(if (transport == TransportMode.AVION) "N° de vol (ex. AF7702)" else "N° de train (ex. 6173)")
-                                },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true
-                            )
-                            OutlinedTextField(
-                                value = terminalOrPlatform,
-                                onValueChange = { terminalOrPlatform = it },
-                                label = {
-                                    Text(if (transport == TransportMode.AVION) "Terminal / Porte" else "Quai / Voiture")
-                                },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true
-                            )
+                        TransportMode.TRAIN -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = departureCity,
+                                    onValueChange = { departureCity = it },
+                                    label = { Text("Gare de départ") },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true
+                                )
+                                OutlinedTextField(
+                                    value = departureTime,
+                                    onValueChange = { departureTime = it },
+                                    label = { Text("Départ (ex. 08:30)") },
+                                    modifier = Modifier.width(142.dp),
+                                    singleLine = true
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = transportNumber,
+                                    onValueChange = { transportNumber = it.uppercase(Locale.FRANCE) },
+                                    label = { Text("N° de train (ex. 6173)") },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true
+                                )
+                                OutlinedTextField(
+                                    value = terminalOrPlatform,
+                                    onValueChange = { terminalOrPlatform = it },
+                                    label = { Text("Quai / Voiture") },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true
+                                )
+                            }
+                        }
+
+                        TransportMode.VOITURE -> {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                OutlinedTextField(
+                                    value = departureCity,
+                                    onValueChange = { departureCity = it },
+                                    label = { Text("Ville de départ") },
+                                    modifier = Modifier.weight(1f),
+                                    singleLine = true
+                                )
+                                OutlinedTextField(
+                                    value = departureTime,
+                                    onValueChange = { departureTime = it },
+                                    label = { Text("Départ (ex. 08:00)") },
+                                    modifier = Modifier.width(142.dp),
+                                    singleLine = true
+                                )
+                            }
                         }
                     }
 
-                    // Dates de départ et retour
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1001,36 +1061,47 @@ fun ValiseMeteoScreen() {
                         )
                     }
 
-                    // Nombre de jours + Poids max
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         OutlinedTextField(
                             value = daysText,
-                            onValueChange = { daysText = it.filter { ch -> ch.isDigit() } },
+                            onValueChange = {
+                                daysText = it.filter { ch -> ch.isDigit() }
+                                syncHeader()
+                            },
                             label = { Text("Nombre de jours") },
                             modifier = Modifier.weight(1f),
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
                         )
-                        OutlinedTextField(
-                            value = maxWeightKgText,
-                            onValueChange = { maxWeightKgText = it },
-                            label = { Text("Poids max soute (kg)") },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                        )
+                        if (transport == TransportMode.AVION) {
+                            OutlinedTextField(
+                                value = maxWeightKgText,
+                                onValueChange = { maxWeightKgText = it },
+                                label = { Text("Poids max soute (kg)") },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                            )
+                        } else {
+                            OutlinedTextField(
+                                value = maxWeightKgText,
+                                onValueChange = { maxWeightKgText = it },
+                                label = { Text("Limite sac (kg, opt.)") },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                            )
+                        }
                     }
 
-                    // Bouton principal bleu identique au site
                     Button(
                         onClick = {
                             val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
                             daysText = d.toString()
-                            val destLabel = destination.trim().ifBlank { "Destination" }
-                            headerInfo = "$d jour(s) à $destLabel • ${setting.display} • ${transport.display}"
+                            syncHeader()
                             items.clear()
                             items.addAll(buildDefaultItems(d, setting))
 
@@ -1058,7 +1129,6 @@ fun ValiseMeteoScreen() {
                         )
                     }
 
-                    // Bouton pour sauvegarder ce voyage dans le carnet en mémoire
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -1110,7 +1180,6 @@ fun ValiseMeteoScreen() {
             }
         }
 
-        // Section Mes voyages prévus en mémoire
         if (savedTrips.isNotEmpty()) {
             item {
                 Card(
@@ -1156,6 +1225,7 @@ fun ValiseMeteoScreen() {
                                                 maxWeightKgText = trip.maxWeightKgText
                                                 setting = trip.setting
                                                 transport = trip.transport
+                                                roadSummary = null
                                                 headerInfo = "${trip.daysText} jour(s) à ${trip.destination} • ${trip.setting.display} • ${trip.transport.display}"
                                                 if (trip.items.isNotEmpty()) {
                                                     items.clear()
@@ -1200,7 +1270,7 @@ fun ValiseMeteoScreen() {
             }
         }
 
-        // Carte mémo Transport (Avion / Train / Voiture)
+        // Carte unique correspondant strictement au mode de transport sélectionné
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -1215,8 +1285,9 @@ fun ValiseMeteoScreen() {
                         TransportMode.AVION -> {
                             val vol = transportNumber.trim().ifBlank { "Vol à préciser" }
                             val dep = departureCity.trim().ifBlank { "Aéroport de départ" }
+                            val arr = destination.trim().ifBlank { "Destination" }
                             Text(
-                                text = "✈️ Mémo Vol : $vol ($dep -> ${destination.ifBlank { "Destination" }})",
+                                text = "✈️ Vol $vol • $dep -> $arr",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1234,12 +1305,14 @@ fun ValiseMeteoScreen() {
                                 color = Color(0xFF475569)
                             )
                         }
+
                         TransportMode.TRAIN -> {
                             val num = transportNumber.trim().takeIf { it.isNotBlank() }?.let { "Train $it" } ?: "Train"
                             val gare = departureCity.trim().ifBlank { "Gare de départ" }
+                            val arr = destination.trim().ifBlank { "Destination" }
                             val estDur = roadSummary?.let { " • Durée estimée : ~${formatDurationHours(it.durationHours * 0.7)}" } ?: ""
                             Text(
-                                text = "🚆 Mémo $num ($gare -> ${destination.ifBlank { "Destination" }})",
+                                text = "🚆 $num • $gare -> $arr",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1258,9 +1331,12 @@ fun ValiseMeteoScreen() {
                                 color = Color(0xFF475569)
                             )
                         }
+
                         TransportMode.VOITURE -> {
+                            val dep = departureCity.trim().ifBlank { "Départ" }
+                            val arr = destination.trim().ifBlank { "Destination" }
                             Text(
-                                text = "🚗 Trajet voiture : ${departureCity.ifBlank { "Départ" }} -> ${destination.ifBlank { "Destination" }}",
+                                text = "🚗 Trajet voiture • $dep -> $arr",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
@@ -1283,7 +1359,7 @@ fun ValiseMeteoScreen() {
                                 )
                             } else {
                                 Text(
-                                    text = "Appuyez sur « Générer ma check-list & météo » pour calculer la distance, l'essence et les pauses.",
+                                    text = "Départ : ${departureTime.ifBlank { "à préciser" }} • Appuyez sur « Générer ma check-list & météo » pour distance, essence et pauses.",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color(0xFF475569)
                                 )
@@ -1294,7 +1370,6 @@ fun ValiseMeteoScreen() {
             }
         }
 
-        // Conseils Rando / Montagne
         if (setting == TripSetting.RANDONNEE || setting == TripSetting.MONTAGNE) {
             item {
                 Card(
@@ -1319,7 +1394,6 @@ fun ValiseMeteoScreen() {
             }
         }
 
-        // Météo
         weather?.let { w ->
             item {
                 Card(
@@ -1348,7 +1422,6 @@ fun ValiseMeteoScreen() {
             }
         }
 
-        // Résumé poids + partage + ajout article
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -1464,7 +1537,6 @@ fun ValiseMeteoScreen() {
             }
         }
 
-        // Articles de la check-list
         itemsIndexed(items) { index, item ->
             Card(
                 modifier = Modifier.fillMaxWidth(),
