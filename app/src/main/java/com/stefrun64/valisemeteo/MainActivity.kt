@@ -13,6 +13,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +29,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
@@ -92,6 +92,11 @@ private val BannerDarkColor = Color(0xFF1E293B)
 private val PrimaryBlueColor = Color(0xFF0284C7)
 private val SoftCardColor = Color(0xFFF8FAFC)
 private val AccentMintColor = Color(0xFFECFDF5)
+private val CabinBoxBg = Color(0xFFFFF7ED)
+private val CabinBoxBorder = Color(0xFFFDBA74)
+private val CabinAccent = Color(0xFFC2410C)
+private val HoldBoxBg = Color(0xFFF0F9FF)
+private val HoldBoxBorder = Color(0xFF7DD3FC)
 private val DarkDialogBg = Color(0xFF2B2D30)
 
 private val AIRPORT_CHOICES = listOf(
@@ -137,9 +142,27 @@ enum class TransportMode(val label: String, val emoji: String) {
     val display: String get() = "$label $emoji"
 }
 
+enum class TravelerGender(val label: String, val emoji: String) {
+    FEMME("Femme", "👩"),
+    HOMME("Homme", "👨"),
+    MIXTE("Couple / Mixte", "👫");
+
+    val display: String get() = "$emoji $label"
+}
+
+enum class PackingSection(val title: String, val emoji: String, val isCarryOn: Boolean) {
+    SAC_A_MAIN("Sac à dos / À main", "🎒", true),
+    VETEMENTS("Bagage principal : Vêtements", "👕", false),
+    CHAUSSURES("Bagage principal : Chaussures", "👟", false),
+    TOILETTE("Bagage principal : Toilette", "🧴", false),
+    DIVERS("Bagage principal : Divers & Destination", "🧳", false)
+}
+
 data class PackingItem(
+    val id: String = UUID.randomUUID().toString(),
     val name: String,
     val weightKg: Double,
+    val section: PackingSection = PackingSection.DIVERS,
     val checked: Boolean = false
 )
 
@@ -188,6 +211,8 @@ data class SavedTripPlan(
     val transportNumber: String,
     val terminalOrPlatform: String,
     val daysText: String,
+    val travelersCountText: String,
+    val gender: TravelerGender,
     val maxWeightKgText: String,
     val setting: TripSetting,
     val transport: TransportMode,
@@ -203,6 +228,8 @@ data class ActiveAppState(
     val transportNumber: String,
     val terminalOrPlatform: String,
     val daysText: String,
+    val travelersCountText: String,
+    val gender: TravelerGender,
     val maxWeightKgText: String,
     val setting: TripSetting,
     val transport: TransportMode,
@@ -224,7 +251,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private const val PREFS_NAME = "valise_meteo_prefs_v2"
+private const val PREFS_NAME = "valise_meteo_prefs_v3"
 private const val KEY_STATE_JSON = "active_state_json"
 
 private fun itemsToJsonArray(items: List<PackingItem>): JSONArray {
@@ -232,8 +259,10 @@ private fun itemsToJsonArray(items: List<PackingItem>): JSONArray {
     items.forEach { item ->
         arr.put(
             JSONObject().apply {
+                put("id", item.id)
                 put("name", item.name)
                 put("weightKg", item.weightKg)
+                put("section", item.section.name)
                 put("checked", item.checked)
             }
         )
@@ -248,10 +277,15 @@ private fun jsonArrayToItems(arr: JSONArray?): List<PackingItem> {
         val obj = arr.optJSONObject(i) ?: continue
         val name = obj.optString("name", "")
         if (name.isNotBlank()) {
+            val sec = runCatching {
+                PackingSection.valueOf(obj.optString("section", PackingSection.DIVERS.name))
+            }.getOrDefault(PackingSection.DIVERS)
             list.add(
                 PackingItem(
+                    id = obj.optString("id", UUID.randomUUID().toString()),
                     name = name,
                     weightKg = obj.optDouble("weightKg", 0.2),
+                    section = sec,
                     checked = obj.optBoolean("checked", false)
                 )
             )
@@ -275,6 +309,8 @@ private fun saveActiveState(context: Context, state: ActiveAppState) {
                 put("transportNumber", trip.transportNumber)
                 put("terminalOrPlatform", trip.terminalOrPlatform)
                 put("daysText", trip.daysText)
+                put("travelersCountText", trip.travelersCountText)
+                put("gender", trip.gender.name)
                 put("maxWeightKgText", trip.maxWeightKgText)
                 put("setting", trip.setting.name)
                 put("transport", trip.transport.name)
@@ -292,6 +328,8 @@ private fun saveActiveState(context: Context, state: ActiveAppState) {
         put("transportNumber", state.transportNumber)
         put("terminalOrPlatform", state.terminalOrPlatform)
         put("daysText", state.daysText)
+        put("travelersCountText", state.travelersCountText)
+        put("gender", state.gender.name)
         put("maxWeightKgText", state.maxWeightKgText)
         put("setting", state.setting.name)
         put("transport", state.transport.name)
@@ -318,6 +356,10 @@ private fun loadActiveState(context: Context): ActiveAppState? {
         val trNum = root.optString("transportNumber", "")
         val termPlat = root.optString("terminalOrPlatform", "")
         val days = root.optString("daysText", "5")
+        val travelers = root.optString("travelersCountText", "1")
+        val gender = runCatching {
+            TravelerGender.valueOf(root.optString("gender", TravelerGender.FEMME.name))
+        }.getOrDefault(TravelerGender.FEMME)
         val maxW = root.optString("maxWeightKgText", "")
         val setting = runCatching {
             TripSetting.valueOf(root.optString("setting", TripSetting.MER.name))
@@ -325,7 +367,10 @@ private fun loadActiveState(context: Context): ActiveAppState? {
         val transport = runCatching {
             TransportMode.valueOf(root.optString("transport", TransportMode.VOITURE.name))
         }.getOrDefault(TransportMode.VOITURE)
-        val header = root.optString("headerInfo", "$days jour(s) à $dest • ${setting.display} • ${transport.display}")
+        val header = root.optString(
+            "headerInfo",
+            "$days jour(s) à $dest • ${setting.display} • ${transport.display} • $travelers pers."
+        )
         val items = jsonArrayToItems(root.optJSONArray("items"))
 
         val trips = mutableListOf<SavedTripPlan>()
@@ -345,6 +390,10 @@ private fun loadActiveState(context: Context): ActiveAppState? {
                         transportNumber = t.optString("transportNumber", ""),
                         terminalOrPlatform = t.optString("terminalOrPlatform", ""),
                         daysText = t.optString("daysText", "5"),
+                        travelersCountText = t.optString("travelersCountText", "1"),
+                        gender = runCatching {
+                            TravelerGender.valueOf(t.optString("gender", TravelerGender.FEMME.name))
+                        }.getOrDefault(TravelerGender.FEMME),
                         maxWeightKgText = t.optString("maxWeightKgText", ""),
                         setting = runCatching {
                             TripSetting.valueOf(t.optString("setting", TripSetting.MER.name))
@@ -367,6 +416,8 @@ private fun loadActiveState(context: Context): ActiveAppState? {
             transportNumber = trNum,
             terminalOrPlatform = termPlat,
             daysText = days,
+            travelersCountText = travelers,
+            gender = gender,
             maxWeightKgText = maxW,
             setting = setting,
             transport = transport,
@@ -458,13 +509,13 @@ private fun estimateItemWeightKg(name: String): Double {
     val q = name.lowercase(Locale.FRANCE)
     return when {
         listOf("tente", "duvet", "sac de couchage").any { q.contains(it) } -> 1.20
-        listOf("chaussure", "rando", "basket", "sandale", "tong").any { q.contains(it) } -> 0.70
-        listOf("veste", "gore-tex", "polaire", "doudoune", "manteau", "pull").any { q.contains(it) } -> 0.45
-        listOf("serviette", "trousse", "toilette", "solaire", "popote", "réchaud", "rechaud").any { q.contains(it) } -> 0.30
+        listOf("chaussure", "rando", "basket", "sandale", "tong").any { q.contains(it) } -> 0.75
+        listOf("veste", "gore-tex", "polaire", "doudoune", "manteau", "pull").any { q.contains(it) } -> 0.50
+        listOf("serviette", "trousse", "toilette", "solaire", "popote", "réchaud", "rechaud").any { q.contains(it) } -> 0.35
         listOf("chargeur", "batterie", "téléphone", "telephone", "gourde", "poche à eau", "frontale").any { q.contains(it) } -> 0.25
-        listOf("maillot", "t-shirt", "tee-shirt", "haut", "short", "pantalon").any { q.contains(it) } -> 0.20
+        listOf("maillot", "t-shirt", "tee-shirt", "haut", "short", "pantalon", "robe", "pyjama").any { q.contains(it) } -> 0.22
         listOf("chaussette", "sous-vêtement", "sous-vetement", "lunette", "casquette", "buff").any { q.contains(it) } -> 0.08
-        listOf("identité", "identite", "papier", "paiement", "carte").any { q.contains(it) } -> 0.10
+        listOf("identité", "identite", "papier", "paiement", "carte", "permis").any { q.contains(it) } -> 0.10
         else -> 0.20
     }
 }
@@ -512,67 +563,124 @@ private fun computeArrivalTime(depTimeStr: String, durationHours: Double): Strin
     return String.format(Locale.FRANCE, "%02dh%02d", arrH, arrM)
 }
 
-private fun buildDefaultItems(days: Int, setting: TripSetting): List<PackingItem> {
+/**
+ * Génère la liste structurée par rubriques (comme sur le site)
+ * en fonction de la durée, du cadre, du transport, du genre et du nombre de personnes.
+ */
+private fun buildCategorizedItems(
+    days: Int,
+    peopleCount: Int,
+    gender: TravelerGender,
+    setting: TripSetting,
+    transport: TransportMode
+): List<PackingItem> {
     val d = days.coerceAtLeast(1)
-    val underwearCount = d + 1
-    val socksCount = d
-    val topsCount = (d * 0.8).toInt().coerceAtLeast(1)
+    val p = peopleCount.coerceAtLeast(1)
+    val persSuffix = if (p > 1) " ($p pers.)" else ""
 
-    val base = mutableListOf(
-        PackingItem("Pièce d'identité & moyens de paiement", 0.10),
-        PackingItem("Téléphone + chargeur / batterie externe", 0.35),
-        PackingItem("Sous-vêtements x$underwearCount", underwearCount * 0.05),
-        PackingItem("Chaussettes x$socksCount", socksCount * 0.04),
-        PackingItem("T-shirts / hauts x$topsCount", topsCount * 0.15),
-        PackingItem("Trousse de toilette de base", 0.30)
-    )
+    val list = mutableListOf<PackingItem>()
 
-    when (setting) {
-        TripSetting.RANDONNEE -> {
-            base += listOf(
-                PackingItem("Chaussures de marche / rando", 0.80),
-                PackingItem("Veste imperméable / coupe-vent", 0.40),
-                PackingItem("Gourde / poche à eau", 0.20),
-                PackingItem("Lampe frontale + trousse de secours", 0.35)
-            )
+    // 1. Sac à dos / À main
+    when (transport) {
+        TransportMode.VOITURE -> {
+            list += PackingItem("Permis / Carte grise / Assurance", 0.15, PackingSection.SAC_A_MAIN)
+            list += PackingItem("Téléphone + support + câble allume-cigare", 0.45, PackingSection.SAC_A_MAIN)
+            list += PackingItem("En-cas, gourde, café$persSuffix", 0.85 * p, PackingSection.SAC_A_MAIN)
+            list += PackingItem("Playlist / GPS / Waze", 0.10, PackingSection.SAC_A_MAIN)
         }
-        TripSetting.MER -> {
-            base += listOf(
-                PackingItem("Maillot de bain & serviette", 0.45),
-                PackingItem("Sandales / tongs", 0.30),
-                PackingItem("Crème solaire & lunettes de soleil", 0.30)
-            )
+        TransportMode.AVION -> {
+            list += PackingItem("Carte d'identité / Passeport + carte d'embarquement$persSuffix", 0.15 * p, PackingSection.SAC_A_MAIN)
+            list += PackingItem("Téléphone + batterie externe + écouteurs", 0.55, PackingSection.SAC_A_MAIN)
+            list += PackingItem("Liquides < 100 ml en pochette transparente", 0.30, PackingSection.SAC_A_MAIN)
+            list += PackingItem("Gourde vide (à remplir après contrôle) + encas$persSuffix", 0.35 * p, PackingSection.SAC_A_MAIN)
         }
-        TripSetting.MONTAGNE -> {
-            base += listOf(
-                PackingItem("Polaire / couche chaude", 0.45),
-                PackingItem("Veste imperméable / respirante", 0.45),
-                PackingItem("Chaussures adaptées au terrain", 0.80)
-            )
-        }
-        TripSetting.CAMPAGNE -> {
-            base += listOf(
-                PackingItem("Chaussures confortables tout-terrain", 0.70),
-                PackingItem("Coupe-vent léger & anti-moustiques", 0.35),
-                PackingItem("Gourde & petit sac à dos", 0.35)
-            )
-        }
-        TripSetting.ROADTRIP -> {
-            base += listOf(
-                PackingItem("Sac souple / organisateurs de coffre", 0.60),
-                PackingItem("Lampe frontale & batterie 12V/USB", 0.35),
-                PackingItem("Veste polyvalente + chaussures de marche", 0.80)
-            )
-        }
-        TripSetting.VILLE -> {
-            base += listOf(
-                PackingItem("Chaussures de marche confortables", 0.70),
-                PackingItem("Veste légère ou imperméable", 0.40),
-                PackingItem("Petit sac à la journée", 0.35)
-            )
+        TransportMode.TRAIN -> {
+            list += PackingItem("Billet de train + pièce d'identité$persSuffix", 0.15 * p, PackingSection.SAC_A_MAIN)
+            list += PackingItem("Téléphone + chargeur + écouteurs", 0.45, PackingSection.SAC_A_MAIN)
+            list += PackingItem("Gourde + encas pour le trajet$persSuffix", 0.65 * p, PackingSection.SAC_A_MAIN)
+            list += PackingItem("Livre / liseuse / coussin léger", 0.35, PackingSection.SAC_A_MAIN)
         }
     }
-    return base
+
+    // 2. Bagage principal : Vêtements
+    val underwear = (d + 1) * p
+    val socks = d * p
+    val tops = (d * 0.8).toInt().coerceAtLeast(1) * p
+    val pants = ((d / 3.0).roundToInt().coerceAtLeast(1)) * p
+    val nightwear = ((d / 4.0).roundToInt().coerceAtLeast(1)) * p
+
+    list += PackingItem("$underwear sous-vêtements$persSuffix", underwear * 0.06, PackingSection.VETEMENTS)
+    list += PackingItem("$socks paires de chaussettes$persSuffix", socks * 0.05, PackingSection.VETEMENTS)
+    list += PackingItem("$tops t-shirts / hauts$persSuffix", tops * 0.18, PackingSection.VETEMENTS)
+    list += PackingItem("$pants pantalons / shorts$persSuffix", pants * 0.45, PackingSection.VETEMENTS)
+    list += PackingItem("$nightwear tenue(s) de nuit (pyjama)$persSuffix", nightwear * 0.30, PackingSection.VETEMENTS)
+    list += PackingItem("${p} veste(s) légère(s) ou imperméable(s)", p * 0.45, PackingSection.VETEMENTS)
+
+    if (setting == TripSetting.MONTAGNE || setting == TripSetting.RANDONNEE || setting == TripSetting.CAMPAGNE) {
+        list += PackingItem("${p} polaire(s) / pull(s) chaud(s)", p * 0.55, PackingSection.VETEMENTS)
+    } else {
+        list += PackingItem("${p} pull(s) de mi-saison", p * 0.45, PackingSection.VETEMENTS)
+    }
+
+    if (setting == TripSetting.MER) {
+        list += PackingItem("${p} maillot(s) de bain", p * 0.20, PackingSection.VETEMENTS)
+    }
+    if (gender == TravelerGender.FEMME || gender == TravelerGender.MIXTE) {
+        val dressCount = if (gender == TravelerGender.MIXTE) max(1, p / 2) else p
+        list += PackingItem("$dressCount tenue(s) habillée(s) / robe(s)", dressCount * 0.35, PackingSection.VETEMENTS)
+    }
+
+    // 3. Bagage principal : Chaussures
+    when (setting) {
+        TripSetting.RANDONNEE, TripSetting.MONTAGNE -> {
+            list += PackingItem("Chaussures de randonnée / trail$persSuffix", 0.90 * p, PackingSection.CHAUSSURES)
+            list += PackingItem("Chaussures légères / repos le soir$persSuffix", 0.55 * p, PackingSection.CHAUSSURES)
+        }
+        TripSetting.MER -> {
+            list += PackingItem("Baskets / chaussures confortables$persSuffix", 0.75 * p, PackingSection.CHAUSSURES)
+            list += PackingItem("Sandales / tongs plage$persSuffix", 0.35 * p, PackingSection.CHAUSSURES)
+        }
+        else -> {
+            list += PackingItem("Baskets / chaussures confortables (voyage)$persSuffix", 0.75 * p, PackingSection.CHAUSSURES)
+            list += PackingItem("$p paire(s) de chaussures de ville soignées", 0.80 * p, PackingSection.CHAUSSURES)
+        }
+    }
+
+    // 4. Bagage principal : Toilette (selon genre et nombre de personnes)
+    list += PackingItem("Brosse à dents et dentifrice$persSuffix", 0.15 * p, PackingSection.TOILETTE)
+    list += PackingItem("Déodorant$persSuffix", 0.15 * p, PackingSection.TOILETTE)
+    list += PackingItem("Gel douche et shampoing$persSuffix", 0.35 * p, PackingSection.TOILETTE)
+    list += PackingItem("Crème solaire & baume lèvres$persSuffix", 0.20 * p, PackingSection.TOILETTE)
+
+    if (gender == TravelerGender.FEMME || gender == TravelerGender.MIXTE) {
+        list += PackingItem("Démaquillant et cotons", 0.25, PackingSection.TOILETTE)
+        list += PackingItem("Protections périodiques", 0.20, PackingSection.TOILETTE)
+        list += PackingItem("Brosse à cheveux / accessoires", 0.20, PackingSection.TOILETTE)
+    }
+    if (gender == TravelerGender.HOMME || gender == TravelerGender.MIXTE) {
+        list += PackingItem("Rasoir / mousse ou tondeuse", 0.25, PackingSection.TOILETTE)
+        list += PackingItem("Peigne / soin après-rasage", 0.15, PackingSection.TOILETTE)
+    }
+
+    // 5. Bagage principal : Divers & Destination
+    list += PackingItem("Sac pour le linge sale", 0.12, PackingSection.DIVERS)
+    list += PackingItem("Parapluie compact", 0.35, PackingSection.DIVERS)
+    list += PackingItem("Trousse pharmacie / pansements", 0.25, PackingSection.DIVERS)
+    list += PackingItem("Lunettes de soleil$persSuffix", 0.10 * p, PackingSection.DIVERS)
+
+    if (transport == TransportMode.VOITURE) {
+        list += PackingItem("Chargeur voiture + câble", 0.20, PackingSection.DIVERS)
+        list += PackingItem("Papiers voiture / assistance dépannage", 0.15, PackingSection.DIVERS)
+    }
+    if (setting == TripSetting.RANDONNEE || setting == TripSetting.MONTAGNE) {
+        list += PackingItem("Lampe frontale + couverture de survie", 0.25, PackingSection.DIVERS)
+        list += PackingItem("Poche à eau / gourde 1,5 L$persSuffix", 0.25 * p, PackingSection.DIVERS)
+    }
+    if (setting == TripSetting.MER) {
+        list += PackingItem("Serviette(s) de plage microfibre$persSuffix", 0.35 * p, PackingSection.DIVERS)
+    }
+
+    return list
 }
 
 private fun httpGetJson(urlStr: String): JSONObject {
@@ -620,7 +728,6 @@ private suspend fun geocodeCity(city: String): GeoPoint? = withContext(Dispatche
         }
         if (candidates.isEmpty()) return@withContext null
 
-        // Priorité : France + nom exact + plus grande population
         candidates.maxByOrNull { c ->
             var score = c.population.toLong()
             if (c.countryCode.equals("FR", ignoreCase = true)) score += 50_000_000L
@@ -796,8 +903,8 @@ private fun buildShareText(
     departureDate: String,
     returnDate: String,
     transportDetails: String,
-    totalWeightKg: Double,
-    remainingWeightKg: Double,
+    carryOnWeightKg: Double,
+    holdWeightKg: Double,
     weather: WeatherResult?,
     items: List<PackingItem>
 ): String {
@@ -809,17 +916,24 @@ private fun buildShareText(
     if (transportDetails.isNotBlank()) {
         sb.appendLine(transportDetails)
     }
-    sb.appendLine("Poids total : ${String.format(Locale.FRANCE, "%.2f", totalWeightKg)} kg (reste : ${String.format(Locale.FRANCE, "%.2f", remainingWeightKg)} kg)")
+    sb.appendLine(
+        "Poids estimé : Sac à main ~${String.format(Locale.FRANCE, "%.1f", carryOnWeightKg)} kg • Bagage principal ~${String.format(Locale.FRANCE, "%.1f", holdWeightKg)} kg (Total : ${String.format(Locale.FRANCE, "%.1f", carryOnWeightKg + holdWeightKg)} kg)"
+    )
     if (weather != null && weather.days.isNotEmpty()) {
         sb.appendLine("Météo (${weather.cityName}) :")
         weather.days.forEach { d ->
             sb.appendLine("• ${d.date} : ${d.tMin}° / ${d.tMax}°")
         }
     }
-    sb.appendLine("Check-list :")
-    items.forEach { item ->
-        val mark = if (item.checked) "[x]" else "[ ]"
-        sb.appendLine("$mark ${item.name} (${formatGramsOrKg(item.weightKg)})")
+    PackingSection.entries.forEach { sec ->
+        val secItems = items.filter { it.section == sec }
+        if (secItems.isNotEmpty()) {
+            sb.appendLine("\n${sec.emoji} ${sec.title} :")
+            secItems.forEach { item ->
+                val mark = if (item.checked) "[x]" else "[ ]"
+                sb.appendLine("$mark ${item.name} (${formatGramsOrKg(item.weightKg)})")
+            }
+        }
     }
     return sb.toString().trim()
 }
@@ -861,13 +975,21 @@ fun ValiseMeteoScreen() {
     var transportNumber by remember { mutableStateOf(saved?.transportNumber ?: "") }
     var terminalOrPlatform by remember { mutableStateOf(saved?.terminalOrPlatform ?: "") }
     var daysText by remember { mutableStateOf(saved?.daysText ?: "5") }
+    var travelersCountText by remember { mutableStateOf(saved?.travelersCountText ?: "1") }
+    var gender by remember { mutableStateOf(saved?.gender ?: TravelerGender.FEMME) }
     var maxWeightKgText by remember { mutableStateOf(saved?.maxWeightKgText ?: "") }
     var setting by remember { mutableStateOf(saved?.setting ?: TripSetting.MER) }
     var transport by remember { mutableStateOf(saved?.transport ?: TransportMode.VOITURE) }
+
     var newItemName by remember { mutableStateOf("") }
     var newItemWeightKgText by remember { mutableStateOf("") }
+    var newItemSection by remember { mutableStateOf(PackingSection.DIVERS) }
+
     var headerInfo by remember {
-        mutableStateOf(saved?.headerInfo ?: "5 jour(s) à Nice • ${TripSetting.MER.display} • ${TransportMode.VOITURE.display}")
+        mutableStateOf(
+            saved?.headerInfo
+                ?: "5 jour(s) à Nice • ${TripSetting.MER.display} • ${TransportMode.VOITURE.display} • 1 pers."
+        )
     }
     var weather by remember { mutableStateOf<WeatherResult?>(null) }
     var roadSummary by remember { mutableStateOf<RoadSummary?>(null) }
@@ -875,12 +997,15 @@ fun ValiseMeteoScreen() {
 
     var showSettingDialog by remember { mutableStateOf(false) }
     var showHubDialog by remember { mutableStateOf(false) }
-    var editingIndex by remember { mutableStateOf<Int?>(null) }
+    var editingItemId by remember { mutableStateOf<String?>(null) }
     var editingWeightText by remember { mutableStateOf("") }
 
     val items = remember {
         mutableStateListOf<PackingItem>().apply {
-            addAll(saved?.items ?: buildDefaultItems(5, TripSetting.MER))
+            addAll(
+                saved?.items
+                    ?: buildCategorizedItems(5, 1, TravelerGender.FEMME, TripSetting.MER, TransportMode.VOITURE)
+            )
         }
     }
 
@@ -891,14 +1016,21 @@ fun ValiseMeteoScreen() {
     }
 
     val checkedCount = items.count { it.checked }
-    val totalWeightKg = items.sumOf { it.weightKg }
-    val remainingWeightKg = items.filterNot { it.checked }.sumOf { it.weightKg }
+    val carryOnWeightKg = items.filter { it.section.isCarryOn }.sumOf { it.weightKg }
+    val holdWeightKg = items.filterNot { it.section.isCarryOn }.sumOf { it.weightKg }
+    val totalWeightKg = carryOnWeightKg + holdWeightKg
     val parsedLimitKg = maxWeightKgText.replace(",", ".").toDoubleOrNull()?.takeIf { it > 0.0 }
 
-    fun syncHeader(newSetting: TripSetting = setting, newTransport: TransportMode = transport) {
+    fun syncHeader(
+        newSetting: TripSetting = setting,
+        newTransport: TransportMode = transport,
+        newPeople: String = travelersCountText,
+        newGender: TravelerGender = gender
+    ) {
         val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
+        val p = newPeople.toIntOrNull()?.coerceAtLeast(1) ?: 1
         val destLabel = destination.trim().ifBlank { "Destination" }
-        headerInfo = "$d jour(s) à $destLabel • ${newSetting.display} • ${newTransport.display}"
+        headerInfo = "$d jour(s) à $destLabel • ${newSetting.display} • ${newTransport.display} • $p pers. (${newGender.label})"
     }
 
     fun applyAutoDaysIfPossible(newDep: String, newRet: String) {
@@ -944,8 +1076,8 @@ fun ValiseMeteoScreen() {
 
     LaunchedEffect(
         destination, departureCity, departureDate, returnDate, departureTime,
-        transportNumber, terminalOrPlatform, daysText, maxWeightKgText,
-        setting, transport, headerInfo, items.toList(), savedTrips.toList()
+        transportNumber, terminalOrPlatform, daysText, travelersCountText, gender,
+        maxWeightKgText, setting, transport, headerInfo, items.toList(), savedTrips.toList()
     ) {
         saveActiveState(
             context = context,
@@ -958,6 +1090,8 @@ fun ValiseMeteoScreen() {
                 transportNumber = transportNumber,
                 terminalOrPlatform = terminalOrPlatform,
                 daysText = daysText,
+                travelersCountText = travelersCountText,
+                gender = gender,
                 maxWeightKgText = maxWeightKgText,
                 setting = setting,
                 transport = transport,
@@ -1070,10 +1204,11 @@ fun ValiseMeteoScreen() {
         )
     }
 
-    editingIndex?.let { idx ->
+    editingItemId?.let { targetId ->
+        val idx = items.indexOfFirst { it.id == targetId }
         if (idx in items.indices) {
             AlertDialog(
-                onDismissRequest = { editingIndex = null },
+                onDismissRequest = { editingItemId = null },
                 title = { Text("Modifier le poids") },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1094,14 +1229,14 @@ fun ValiseMeteoScreen() {
                             if (parsed != null && parsed >= 0.0) {
                                 items[idx] = items[idx].copy(weightKg = parsed)
                             }
-                            editingIndex = null
+                            editingItemId = null
                         }
                     ) {
                         Text("OK")
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { editingIndex = null }) {
+                    TextButton(onClick = { editingItemId = null }) {
                         Text("Annuler")
                     }
                 }
@@ -1143,7 +1278,7 @@ fun ValiseMeteoScreen() {
                                 fontSize = 16.sp
                             )
                             Text(
-                                text = "Sélecteurs de date & heure, listes aéroports/gares, position actuelle voiture, météo et voyages mémorisés.",
+                                text = "Check-list par rubriques selon le genre et le nombre de personnes, météo, calcul route/péage et voyages mémorisés.",
                                 color = Color(0xFFCBD5E1),
                                 fontSize = 11.sp
                             )
@@ -1175,6 +1310,61 @@ fun ValiseMeteoScreen() {
                             Text("CADRE : ${setting.display}", color = BannerDarkColor)
                             Text("Changer ▼", color = PrimaryBlueColor, fontSize = 12.sp)
                         }
+                    }
+
+                    // Genre + Nombre de personnes
+                    Text(
+                        text = "VOYAGEURS (GENRE & NOMBRE DE PERSONNES)",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFF475569),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        TravelerGender.entries.forEach { g ->
+                            FilterChip(
+                                selected = gender == g,
+                                onClick = {
+                                    gender = g
+                                    syncHeader(newGender = g)
+                                },
+                                label = { Text(g.display) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = PrimaryBlueColor,
+                                    selectedLabelColor = Color.White
+                                )
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = travelersCountText,
+                            onValueChange = {
+                                travelersCountText = it.filter { ch -> ch.isDigit() }
+                                syncHeader(newPeople = travelersCountText)
+                            },
+                            label = { Text("Nombre de personnes") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        )
+                        OutlinedTextField(
+                            value = daysText,
+                            onValueChange = {
+                                daysText = it.filter { ch -> ch.isDigit() }
+                                syncHeader()
+                            },
+                            label = { Text("Nombre de jours") },
+                            modifier = Modifier.weight(1f),
+                            singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                        )
                     }
 
                     Text(
@@ -1386,49 +1576,31 @@ fun ValiseMeteoScreen() {
                         )
                     }
 
-                    Row(
+                    OutlinedTextField(
+                        value = maxWeightKgText,
+                        onValueChange = { maxWeightKgText = it },
+                        label = {
+                            Text(
+                                if (transport == TransportMode.AVION)
+                                    "Poids max soute (kg, ex. 23)"
+                                else
+                                    "Poids indicatif max (kg, optionnel)"
+                            )
+                        },
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = daysText,
-                            onValueChange = {
-                                daysText = it.filter { ch -> ch.isDigit() }
-                                syncHeader()
-                            },
-                            label = { Text("Nombre de jours") },
-                            modifier = Modifier.weight(1f),
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
-                        )
-                        if (transport == TransportMode.AVION) {
-                            OutlinedTextField(
-                                value = maxWeightKgText,
-                                onValueChange = { maxWeightKgText = it },
-                                label = { Text("Poids max soute (kg)") },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                            )
-                        } else {
-                            OutlinedTextField(
-                                value = maxWeightKgText,
-                                onValueChange = { maxWeightKgText = it },
-                                label = { Text("Limite sac (kg, opt.)") },
-                                modifier = Modifier.weight(1f),
-                                singleLine = true,
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                            )
-                        }
-                    }
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                    )
 
                     Button(
                         onClick = {
                             val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                            val p = travelersCountText.toIntOrNull()?.coerceAtLeast(1) ?: 1
                             daysText = d.toString()
+                            travelersCountText = p.toString()
                             syncHeader()
                             items.clear()
-                            items.addAll(buildDefaultItems(d, setting))
+                            items.addAll(buildCategorizedItems(d, p, gender, setting, transport))
 
                             isLoadingWeather = true
                             scope.launch {
@@ -1482,6 +1654,8 @@ fun ValiseMeteoScreen() {
                                         transportNumber = transportNumber,
                                         terminalOrPlatform = terminalOrPlatform,
                                         daysText = daysText,
+                                        travelersCountText = travelersCountText,
+                                        gender = gender,
                                         maxWeightKgText = maxWeightKgText,
                                         setting = setting,
                                         transport = transport,
@@ -1498,8 +1672,9 @@ fun ValiseMeteoScreen() {
                         OutlinedButton(
                             onClick = {
                                 val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                                val p = travelersCountText.toIntOrNull()?.coerceAtLeast(1) ?: 1
                                 items.clear()
-                                items.addAll(buildDefaultItems(d, setting))
+                                items.addAll(buildCategorizedItems(d, p, gender, setting, transport))
                             },
                             shape = RoundedCornerShape(10.dp)
                         ) {
@@ -1552,11 +1727,13 @@ fun ValiseMeteoScreen() {
                                                 transportNumber = trip.transportNumber
                                                 terminalOrPlatform = trip.terminalOrPlatform
                                                 daysText = trip.daysText
+                                                travelersCountText = trip.travelersCountText
+                                                gender = trip.gender
                                                 maxWeightKgText = trip.maxWeightKgText
                                                 setting = trip.setting
                                                 transport = trip.transport
                                                 roadSummary = null
-                                                headerInfo = "${trip.daysText} jour(s) à ${trip.destination} • ${trip.setting.display} • ${trip.transport.display}"
+                                                headerInfo = "${trip.daysText} jour(s) à ${trip.destination} • ${trip.setting.display} • ${trip.transport.display} • ${trip.travelersCountText} pers. (${trip.gender.label})"
                                                 if (trip.items.isNotEmpty()) {
                                                     items.clear()
                                                     items.addAll(trip.items)
@@ -1572,11 +1749,9 @@ fun ValiseMeteoScreen() {
                                         val sub = buildString {
                                             if (trip.departureCity.isNotBlank()) append("Départ : ${trip.departureCity}")
                                             if (trip.departureTime.isNotBlank()) append(" à ${trip.departureTime}")
-                                            if (trip.terminalOrPlatform.isNotBlank()) append(" • ${trip.terminalOrPlatform}")
+                                            append(" • ${trip.travelersCountText} pers. (${trip.gender.label})")
                                         }
-                                        if (sub.isNotBlank()) {
-                                            Text(text = sub, fontSize = 12.sp, color = Color(0xFF475569))
-                                        }
+                                        Text(text = sub, fontSize = 12.sp, color = Color(0xFF475569))
                                         Text(
                                             text = "Toucher pour charger ce voyage",
                                             fontSize = 11.sp,
@@ -1600,25 +1775,27 @@ fun ValiseMeteoScreen() {
             }
         }
 
+        // Bannière trajet style capture Google Sites
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White)
+                colors = CardDefaults.cardColors(containerColor = BannerDarkColor)
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     when (transport) {
                         TransportMode.AVION -> {
                             val vol = transportNumber.trim().ifBlank { "Vol à préciser" }
-                            val dep = departureCity.trim().ifBlank { "Aéroport de départ" }
+                            val dep = departureCity.trim().ifBlank { "Aéroport" }
                             val arr = destination.trim().ifBlank { "Destination" }
                             Text(
-                                text = "✈️ Vol $vol • $dep -> $arr",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                text = "✈️ $dep -> $arr • $vol",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
                             )
                             Text(
                                 text = buildString {
@@ -1626,24 +1803,26 @@ fun ValiseMeteoScreen() {
                                     append("Décollage : ${departureTime.ifBlank { "à préciser" }}")
                                     if (terminalOrPlatform.isNotBlank()) append(" • Terminal/Porte : $terminalOrPlatform")
                                 },
-                                style = MaterialTheme.typography.bodyMedium
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 13.sp
                             )
                             Text(
-                                text = "Porte d'embarquement confirmée sur les écrans (~2h avant le départ).",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF475569)
+                                text = "Porte confirmée sur les écrans (~2h avant le départ).",
+                                color = Color(0xFF94A3B8),
+                                fontSize = 11.sp
                             )
                         }
 
                         TransportMode.TRAIN -> {
                             val num = transportNumber.trim().takeIf { it.isNotBlank() }?.let { "Train $it" } ?: "Train"
-                            val gare = departureCity.trim().ifBlank { "Gare de départ" }
+                            val gare = departureCity.trim().ifBlank { "Gare" }
                             val arr = destination.trim().ifBlank { "Destination" }
-                            val estDur = roadSummary?.let { " • Durée estimée : ~${formatDurationHours(it.durationHours * 0.7)}" } ?: ""
+                            val estDur = roadSummary?.let { " • ~${formatDurationHours(it.durationHours * 0.7)}" } ?: ""
                             Text(
-                                text = "🚆 $num • $gare -> $arr",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                text = "🚆 $gare -> $arr • $num",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
                             )
                             Text(
                                 text = buildString {
@@ -1652,12 +1831,13 @@ fun ValiseMeteoScreen() {
                                     if (terminalOrPlatform.isNotBlank()) append(" • Quai/Voiture : $terminalOrPlatform")
                                     append(estDur)
                                 },
-                                style = MaterialTheme.typography.bodyMedium
+                                color = Color(0xFFE2E8F0),
+                                fontSize = 13.sp
                             )
                             Text(
                                 text = "Quai annoncé généralement ~20 min avant — vérifiez les écrans en gare.",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = Color(0xFF475569)
+                                color = Color(0xFF94A3B8),
+                                fontSize = 11.sp
                             )
                         }
 
@@ -1665,32 +1845,29 @@ fun ValiseMeteoScreen() {
                             val dep = departureCity.trim().ifBlank { "Position actuelle" }
                             val arr = destination.trim().ifBlank { "Destination" }
                             Text(
-                                text = "🚗 Trajet voiture • $dep -> $arr",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold
+                                text = "🚗 Trajet : $dep -> $arr",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 15.sp
                             )
                             val r = roadSummary
                             if (r != null) {
-                                val modeTag = if (r.isEstimated) "estimé" else "itinéraire"
                                 Text(
-                                    text = "${r.distanceKm} km ($modeTag) • Temps : ${formatDurationHours(r.durationHours)}" +
+                                    text = "${r.distanceKm} km • Temps : ${formatDurationHours(r.durationHours)}" +
                                         (r.arrivalTimeFormatted?.let { " • Arrivée ~ $it" } ?: ""),
-                                    style = MaterialTheme.typography.bodyMedium
+                                    color = Color(0xFFE2E8F0),
+                                    fontSize = 13.sp
                                 )
                                 Text(
-                                    text = "Essence estimée : ~${r.fuelCostEur.roundToInt()} € • Péage (France) : ~${r.tollCostEur.roundToInt()} €",
-                                    style = MaterialTheme.typography.bodyMedium
-                                )
-                                Text(
-                                    text = "Pauses conseillées : toutes les 2h (${r.breakCount} pause(s) recommandée(s)).",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF475569)
+                                    text = "Essence : ~${r.fuelCostEur.roundToInt()} € • Péage (France) : ~${r.tollCostEur.roundToInt()} € • ${r.breakCount} pause(s)",
+                                    color = Color(0xFF93C5FD),
+                                    fontSize = 12.sp
                                 )
                             } else {
                                 Text(
-                                    text = "Départ : ${departureTime.ifBlank { "à préciser" }} • Appuyez sur « Générer ma check-list & météo » pour distance, essence et pauses.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = Color(0xFF475569)
+                                    text = "Appuyez sur « Générer ma check-list & météo » pour distance, temps et péage.",
+                                    color = Color(0xFF94A3B8),
+                                    fontSize = 12.sp
                                 )
                             }
                         }
@@ -1699,30 +1876,7 @@ fun ValiseMeteoScreen() {
             }
         }
 
-        if (setting == TripSetting.RANDONNEE || setting == TripSetting.MONTAGNE) {
-            item {
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = AccentMintColor)
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Text(
-                            text = "🏔️ Conseils Randonnée & Montagne",
-                            style = MaterialTheme.typography.titleSmall,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text("• Sac conseillé : 8–12 kg max (6–8 kg sans bivouac).", style = MaterialTheme.typography.bodySmall)
-                        Text("• Hydratation : 1,5 L mini + points d'eau / filtration.", style = MaterialTheme.typography.bodySmall)
-                        Text("• Altitude : ~-6 °C par 1 000 m, départ matinal conseillé.", style = MaterialTheme.typography.bodySmall)
-                    }
-                }
-            }
-        }
-
+        // Météo
         weather?.let { w ->
             item {
                 Card(
@@ -1751,6 +1905,7 @@ fun ValiseMeteoScreen() {
             }
         }
 
+        // Double compteur poids (Sac principal/cabine vs Bagage principal/valise)
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -1759,22 +1914,80 @@ fun ValiseMeteoScreen() {
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
                         text = headerInfo,
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.Bold
                     )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            color = CabinBoxBg,
+                            border = BorderStroke(1.dp, CabinBoxBorder)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "🎒 SAC À MAIN / DOS",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CabinAccent
+                                )
+                                Text(
+                                    text = "~ ${String.format(Locale.FRANCE, "%.1f", carryOnWeightKg)} kg",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = CabinAccent
+                                )
+                            }
+                        }
+
+                        Surface(
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                            color = HoldBoxBg,
+                            border = BorderStroke(1.dp, HoldBoxBorder)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text(
+                                    text = "🧳 BAGAGE PRINCIPAL",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PrimaryBlueColor
+                                )
+                                Text(
+                                    text = "~ ${String.format(Locale.FRANCE, "%.1f", holdWeightKg)} kg",
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = PrimaryBlueColor
+                                )
+                            }
+                        }
+                    }
+
                     Text(
-                        text = "Check-list : $checkedCount/${items.size} cochés • Poids total : ${String.format(Locale.FRANCE, "%.2f", totalWeightKg)} kg • Reste : ${String.format(Locale.FRANCE, "%.2f", remainingWeightKg)} kg",
-                        style = MaterialTheme.typography.bodyMedium
+                        text = "Cochés : $checkedCount/${items.size} • Total général : ${String.format(Locale.FRANCE, "%.2f", totalWeightKg)} kg",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = Color(0xFF475569)
                     )
+
                     parsedLimitKg?.let { limit ->
-                        val over = totalWeightKg > limit
+                        val over = holdWeightKg > limit
                         Text(
                             text = if (over) {
-                                "⚠️ Dépasse la limite de ${String.format(Locale.FRANCE, "%.1f", limit)} kg (+${String.format(Locale.FRANCE, "%.2f", totalWeightKg - limit)} kg)"
+                                "⚠️ Bagage principal dépasse ${String.format(Locale.FRANCE, "%.1f", limit)} kg (+${String.format(Locale.FRANCE, "%.1f", holdWeightKg - limit)} kg)"
                             } else {
                                 "✅ Dans la limite de ${String.format(Locale.FRANCE, "%.1f", limit)} kg"
                             },
@@ -1799,8 +2012,8 @@ fun ValiseMeteoScreen() {
                                     departureDate = departureDate,
                                     returnDate = returnDate,
                                     transportDetails = transportLine,
-                                    totalWeightKg = totalWeightKg,
-                                    remainingWeightKg = remainingWeightKg,
+                                    carryOnWeightKg = carryOnWeightKg,
+                                    holdWeightKg = holdWeightKg,
                                     weather = weather,
                                     items = items.toList()
                                 )
@@ -1822,6 +2035,25 @@ fun ValiseMeteoScreen() {
 
                     HorizontalDivider()
 
+                    // Ajout d'un article personnalisé avec choix de rubrique
+                    Text(
+                        text = "AJOUTER UN ARTICLE DANS UNE RUBRIQUE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color(0xFF475569),
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        PackingSection.entries.forEach { sec ->
+                            FilterChip(
+                                selected = newItemSection == sec,
+                                onClick = { newItemSection = sec },
+                                label = { Text("${sec.emoji} ${sec.title.substringAfter(": ")}", fontSize = 11.sp) }
+                            )
+                        }
+                    }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -1830,7 +2062,7 @@ fun ValiseMeteoScreen() {
                         OutlinedTextField(
                             value = newItemName,
                             onValueChange = { newItemName = it },
-                            label = { Text("Ajouter un article") },
+                            label = { Text("Article") },
                             modifier = Modifier.weight(1f),
                             singleLine = true
                         )
@@ -1838,7 +2070,7 @@ fun ValiseMeteoScreen() {
                             value = newItemWeightKgText,
                             onValueChange = { newItemWeightKgText = it },
                             label = { Text("kg") },
-                            modifier = Modifier.width(80.dp),
+                            modifier = Modifier.width(76.dp),
                             singleLine = true,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
                         )
@@ -1852,7 +2084,14 @@ fun ValiseMeteoScreen() {
                                     } else {
                                         estimateItemWeightKg(trimmed)
                                     }
-                                    items.add(PackingItem(name = trimmed, weightKg = finalWeight, checked = false))
+                                    items.add(
+                                        PackingItem(
+                                            name = trimmed,
+                                            weightKg = finalWeight,
+                                            section = newItemSection,
+                                            checked = false
+                                        )
+                                    )
                                     newItemName = ""
                                     newItemWeightKgText = ""
                                 }
@@ -1866,55 +2105,97 @@ fun ValiseMeteoScreen() {
             }
         }
 
-        itemsIndexed(items) { index, item ->
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(12.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically
+        // Affichage des 5 rubriques structurées comme sur le site
+        PackingSection.entries.forEach { section ->
+            val sectionItems = items.filter { it.section == section }
+            if (sectionItems.isNotEmpty()) {
+                item(key = "sec_${section.name}") {
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = CardDefaults.cardColors(containerColor = Color.White)
                     ) {
-                        Checkbox(
-                            checked = item.checked,
-                            onCheckedChange = { isChecked ->
-                                items[index] = item.copy(checked = isChecked)
+                        Column(
+                            modifier = Modifier.padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            val secWeight = sectionItems.sumOf { it.weightKg }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "${section.emoji} ${section.title}",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (section.isCarryOn) CabinAccent else PrimaryBlueColor
+                                )
+                                Text(
+                                    text = formatGramsOrKg(secWeight),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFF64748B)
+                                )
                             }
-                        )
-                        Text(
-                            text = item.name,
-                            style = MaterialTheme.typography.bodyLarge,
-                            textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None,
-                            modifier = Modifier.padding(start = 8.dp)
-                        )
-                    }
-                    Text(
-                        text = formatGramsOrKg(item.weightKg),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = PrimaryBlueColor,
-                        modifier = Modifier
-                            .padding(start = 6.dp)
-                            .clickable {
-                                editingIndex = index
-                                editingWeightText = String.format(Locale.US, "%.2f", item.weightKg)
-                            }
-                    )
-                    TextButton(
-                        onClick = {
-                            if (index in items.indices) {
-                                items.removeAt(index)
+
+                            sectionItems.forEach { item ->
+                                Surface(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = SoftCardColor
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 2.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.weight(1f),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Checkbox(
+                                                checked = item.checked,
+                                                onCheckedChange = { isChecked ->
+                                                    val idx = items.indexOfFirst { it.id == item.id }
+                                                    if (idx in items.indices) {
+                                                        items[idx] = items[idx].copy(checked = isChecked)
+                                                    }
+                                                }
+                                            )
+                                            Text(
+                                                text = item.name,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                textDecoration = if (item.checked) TextDecoration.LineThrough else TextDecoration.None,
+                                                modifier = Modifier.padding(start = 6.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = formatGramsOrKg(item.weightKg),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = PrimaryBlueColor,
+                                            modifier = Modifier
+                                                .padding(start = 6.dp)
+                                                .clickable {
+                                                    editingItemId = item.id
+                                                    editingWeightText = String.format(Locale.US, "%.2f", item.weightKg)
+                                                }
+                                        )
+                                        TextButton(
+                                            onClick = {
+                                                val idx = items.indexOfFirst { it.id == item.id }
+                                                if (idx in items.indices) {
+                                                    items.removeAt(idx)
+                                                }
+                                            }
+                                        ) {
+                                            Text("×")
+                                        }
+                                    }
+                                }
                             }
                         }
-                    ) {
-                        Text("×")
                     }
                 }
             }
