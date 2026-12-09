@@ -91,7 +91,6 @@ private val SkyBottomColor = Color(0xFFDBEAFE)
 private val BannerDarkColor = Color(0xFF1E293B)
 private val PrimaryBlueColor = Color(0xFF0284C7)
 private val SoftCardColor = Color(0xFFF8FAFC)
-private val AccentMintColor = Color(0xFFECFDF5)
 private val CabinBoxBg = Color(0xFFFFF7ED)
 private val CabinBoxBorder = Color(0xFFFDBA74)
 private val CabinAccent = Color(0xFFC2410C)
@@ -123,6 +122,15 @@ private val STATION_CHOICES = listOf(
     "Lausanne"
 )
 
+enum class Season(val label: String, val emoji: String) {
+    PRINTEMPS("Printemps", "🌸"),
+    ETE("Été", "☀️"),
+    AUTOMNE("Automne", "🍂"),
+    HIVER("Hiver", "❄️");
+
+    val display: String get() = "$emoji $label"
+}
+
 enum class TripSetting(val label: String, val emoji: String) {
     MER("Mer / Plage", "🏖️"),
     MONTAGNE("Montagne / Ski", "⛷️"),
@@ -152,7 +160,8 @@ enum class TravelerGender(val label: String, val emoji: String) {
 
 enum class PackingSection(val title: String, val emoji: String, val isCarryOn: Boolean) {
     SAC_A_MAIN("Sac à dos / À main", "🎒", true),
-    VETEMENTS("Bagage principal : Vêtements", "👕", false),
+    VETEMENTS_MADAME("Bagage principal : Vêtements Madame", "👗", false),
+    VETEMENTS_MONSIEUR("Bagage principal : Vêtements Monsieur", "👔", false),
     CHAUSSURES("Bagage principal : Chaussures", "👟", false),
     TOILETTE("Bagage principal : Toilette", "🧴", false),
     DIVERS("Bagage principal : Divers & Destination", "🧳", false)
@@ -251,7 +260,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private const val PREFS_NAME = "valise_meteo_prefs_v3"
+private const val PREFS_NAME = "valise_meteo_prefs_v4"
 private const val KEY_STATE_JSON = "active_state_json"
 
 private fun itemsToJsonArray(items: List<PackingItem>): JSONArray {
@@ -277,9 +286,11 @@ private fun jsonArrayToItems(arr: JSONArray?): List<PackingItem> {
         val obj = arr.optJSONObject(i) ?: continue
         val name = obj.optString("name", "")
         if (name.isNotBlank()) {
-            val sec = runCatching {
-                PackingSection.valueOf(obj.optString("section", PackingSection.DIVERS.name))
-            }.getOrDefault(PackingSection.DIVERS)
+            val rawSection = obj.optString("section", PackingSection.DIVERS.name)
+            val sec = when (rawSection) {
+                "VETEMENTS" -> PackingSection.VETEMENTS_MADAME
+                else -> runCatching { PackingSection.valueOf(rawSection) }.getOrDefault(PackingSection.DIVERS)
+            }
             list.add(
                 PackingItem(
                     id = obj.optString("id", UUID.randomUUID().toString()),
@@ -358,8 +369,8 @@ private fun loadActiveState(context: Context): ActiveAppState? {
         val days = root.optString("daysText", "5")
         val travelers = root.optString("travelersCountText", "1")
         val gender = runCatching {
-            TravelerGender.valueOf(root.optString("gender", TravelerGender.FEMME.name))
-        }.getOrDefault(TravelerGender.FEMME)
+            TravelerGender.valueOf(root.optString("gender", TravelerGender.MIXTE.name))
+        }.getOrDefault(TravelerGender.MIXTE)
         val maxW = root.optString("maxWeightKgText", "")
         val setting = runCatching {
             TripSetting.valueOf(root.optString("setting", TripSetting.MER.name))
@@ -392,8 +403,8 @@ private fun loadActiveState(context: Context): ActiveAppState? {
                         daysText = t.optString("daysText", "5"),
                         travelersCountText = t.optString("travelersCountText", "1"),
                         gender = runCatching {
-                            TravelerGender.valueOf(t.optString("gender", TravelerGender.FEMME.name))
-                        }.getOrDefault(TravelerGender.FEMME),
+                            TravelerGender.valueOf(t.optString("gender", TravelerGender.MIXTE.name))
+                        }.getOrDefault(TravelerGender.MIXTE),
                         maxWeightKgText = t.optString("maxWeightKgText", ""),
                         setting = runCatching {
                             TripSetting.valueOf(t.optString("setting", TripSetting.MER.name))
@@ -427,6 +438,22 @@ private fun loadActiveState(context: Context): ActiveAppState? {
         )
     } catch (_: Exception) {
         null
+    }
+}
+
+private fun detectSeason(departureDateStr: String): Season {
+    val cal = Calendar.getInstance()
+    val sdf = SimpleDateFormat("dd/MM/yyyy", Locale.FRANCE)
+    runCatching {
+        if (departureDateStr.isNotBlank()) {
+            sdf.parse(departureDateStr.trim())?.let { cal.time = it }
+        }
+    }
+    return when (cal.get(Calendar.MONTH)) {
+        Calendar.DECEMBER, Calendar.JANUARY, Calendar.FEBRUARY -> Season.HIVER
+        Calendar.MARCH, Calendar.APRIL, Calendar.MAY -> Season.PRINTEMPS
+        Calendar.JUNE, Calendar.JULY, Calendar.AUGUST -> Season.ETE
+        else -> Season.AUTOMNE
     }
 }
 
@@ -563,12 +590,124 @@ private fun computeArrivalTime(depTimeStr: String, durationHours: Double): Strin
     return String.format(Locale.FRANCE, "%02dh%02d", arrH, arrM)
 }
 
+/**
+ * Construit uniquement les vêtements Madame et/ou Monsieur adaptés à la météo,
+ * à la saison, au cadre, au genre et au nombre de personnes.
+ */
+private fun buildWardrobeItemsForGender(
+    days: Int,
+    peopleCount: Int,
+    gender: TravelerGender,
+    setting: TripSetting,
+    season: Season,
+    weather: WeatherResult?
+): List<PackingItem> {
+    val d = days.coerceAtLeast(1)
+    val p = peopleCount.coerceAtLeast(1)
+
+    val (countMadame, countMonsieur) = when (gender) {
+        TravelerGender.FEMME -> p to 0
+        TravelerGender.HOMME -> 0 to p
+        TravelerGender.MIXTE -> {
+            if (p == 1) 1 to 1
+            else {
+                val f = max(1, p / 2)
+                val m = max(1, p - f)
+                f to m
+            }
+        }
+    }
+
+    val avgMaxTemp = weather?.days?.takeIf { it.isNotEmpty() }?.map { it.tMax }?.average()
+    val avgMinTemp = weather?.days?.takeIf { it.isNotEmpty() }?.map { it.tMin }?.average()
+
+    val isCold = when {
+        avgMaxTemp != null -> avgMaxTemp < 11.0 || (avgMinTemp != null && avgMinTemp < 3.0)
+        season == Season.HIVER || setting == TripSetting.MONTAGNE -> true
+        else -> false
+    }
+    val isHot = when {
+        avgMaxTemp != null -> avgMaxTemp >= 22.0
+        season == Season.ETE || setting == TripSetting.MER -> true
+        else -> false
+    }
+
+    val result = mutableListOf<PackingItem>()
+
+    fun addPersonWardrobe(count: Int, section: PackingSection, isLady: Boolean) {
+        if (count <= 0) return
+        val suffix = if (count > 1) " (x$count)" else ""
+        val underwear = (d + 1) * count
+        val socks = d * count
+        val tops = when {
+            isHot -> max(1, (d * 1.1).roundToInt()) * count
+            isCold -> max(1, (d * 0.7).roundToInt()) * count
+            else -> max(1, (d * 0.8).roundToInt()) * count
+        }
+        val pants = when {
+            isHot -> max(1, (d / 3.0).roundToInt()) * count
+            else -> max(1, (d / 2.0).roundToInt()) * count
+        }
+        val nightwear = max(1, (d / 4.0).roundToInt()) * count
+
+        result += PackingItem("$underwear sous-vêtements$suffix", underwear * 0.06, false, section)
+        result += PackingItem("$socks paires de chaussettes$suffix", socks * 0.05, false, section)
+        result += PackingItem(
+            if (isHot) "$tops t-shirts / hauts légers$suffix" else "$tops t-shirts / hauts$suffix",
+            tops * 0.17,
+            false,
+            section
+        )
+        result += PackingItem(
+            if (isHot) "$pants pantalons / shorts / jupes$suffix" else "$pants pantalons$suffix",
+            pants * 0.45,
+            false,
+            section
+        )
+        result += PackingItem(
+            if (isCold) "$nightwear tenue(s) de nuit chaude(s)$suffix" else "$nightwear tenue(s) de nuit$suffix",
+            nightwear * 0.30,
+            false,
+            section
+        )
+
+        if (isCold) {
+            result += PackingItem("${count} doudoune(s) / manteau(x) chaud(s)", count * 0.80, false, section)
+            result += PackingItem("${count * 2} pull(s) ou polaire(s) chaud(s)", count * 0.90, false, section)
+            result += PackingItem("Bonnet, gants & écharpe$suffix", count * 0.25, false, section)
+        } else if (isHot) {
+            result += PackingItem("${count} gilet(s) ou veste(s) légère(s) soirée", count * 0.30, false, section)
+            result += PackingItem("Chapeau / casquette$suffix", count * 0.10, false, section)
+        } else {
+            result += PackingItem("${count} veste(s) imperméable / coupe-vent", count * 0.45, false, section)
+            result += PackingItem("${count} pull(s) ou gilet(s) mi-saison", count * 0.45, false, section)
+        }
+
+        if (setting == TripSetting.MER || isHot) {
+            result += PackingItem("${count} maillot(s) de bain", count * 0.15, false, section)
+        }
+        if (isLady && (setting == TripSetting.VILLE || setting == TripSetting.MER || !isCold)) {
+            result += PackingItem("${count} robe(s) ou tenue(s) habillée(s)", count * 0.30, false, section)
+        }
+        if (!isLady && (setting == TripSetting.VILLE || !isCold)) {
+            result += PackingItem("${count} chemise(s) ou polo(s)", count * 0.25, false, section)
+        }
+    }
+
+    addPersonWardrobe(countMadame, PackingSection.VETEMENTS_MADAME, isLady = true)
+    addPersonWardrobe(countMonsieur, PackingSection.VETEMENTS_MONSIEUR, isLady = false)
+
+    return result
+}
+
 private fun buildCategorizedItems(
     days: Int,
     peopleCount: Int,
     gender: TravelerGender,
     setting: TripSetting,
-    transport: TransportMode
+    transport: TransportMode,
+    season: Season,
+    weather: WeatherResult? = null
 ): List<PackingItem> {
     val d = days.coerceAtLeast(1)
     val p = peopleCount.coerceAtLeast(1)
@@ -579,6 +718,7 @@ private fun buildCategorizedItems(
         list += PackingItem(name = name, weightKg = weightKg, checked = false, section = section)
     }
 
+    // 1. Sac à dos / À main
     when (transport) {
         TransportMode.VOITURE -> {
             addItem("Permis / Carte grise / Assurance", 0.15, PackingSection.SAC_A_MAIN)
@@ -600,33 +740,10 @@ private fun buildCategorizedItems(
         }
     }
 
-    val underwear = (d + 1) * p
-    val socks = d * p
-    val tops = (d * 0.8).toInt().coerceAtLeast(1) * p
-    val pants = ((d / 3.0).roundToInt().coerceAtLeast(1)) * p
-    val nightwear = ((d / 4.0).roundToInt().coerceAtLeast(1)) * p
+    // 2. Vêtements Madame et/ou Monsieur adaptés à la météo et la saison
+    list += buildWardrobeItemsForGender(d, p, gender, setting, season, weather)
 
-    addItem("$underwear sous-vêtements$persSuffix", underwear * 0.06, PackingSection.VETEMENTS)
-    addItem("$socks paires de chaussettes$persSuffix", socks * 0.05, PackingSection.VETEMENTS)
-    addItem("$tops t-shirts / hauts$persSuffix", tops * 0.18, PackingSection.VETEMENTS)
-    addItem("$pants pantalons / shorts$persSuffix", pants * 0.45, PackingSection.VETEMENTS)
-    addItem("$nightwear tenue(s) de nuit (pyjama)$persSuffix", nightwear * 0.30, PackingSection.VETEMENTS)
-    addItem("${p} veste(s) légère(s) ou imperméable(s)", p * 0.45, PackingSection.VETEMENTS)
-
-    if (setting == TripSetting.MONTAGNE || setting == TripSetting.RANDONNEE || setting == TripSetting.CAMPAGNE) {
-        addItem("${p} polaire(s) / pull(s) chaud(s)", p * 0.55, PackingSection.VETEMENTS)
-    } else {
-        addItem("${p} pull(s) de mi-saison", p * 0.45, PackingSection.VETEMENTS)
-    }
-
-    if (setting == TripSetting.MER) {
-        addItem("${p} maillot(s) de bain", p * 0.20, PackingSection.VETEMENTS)
-    }
-    if (gender == TravelerGender.FEMME || gender == TravelerGender.MIXTE) {
-        val dressCount = if (gender == TravelerGender.MIXTE) max(1, p / 2) else p
-        addItem("$dressCount tenue(s) habillée(s) / robe(s)", dressCount * 0.35, PackingSection.VETEMENTS)
-    }
-
+    // 3. Chaussures
     when (setting) {
         TripSetting.RANDONNEE, TripSetting.MONTAGNE -> {
             addItem("Chaussures de randonnée / trail$persSuffix", 0.90 * p, PackingSection.CHAUSSURES)
@@ -642,6 +759,7 @@ private fun buildCategorizedItems(
         }
     }
 
+    // 4. Toilette
     addItem("Brosse à dents et dentifrice$persSuffix", 0.15 * p, PackingSection.TOILETTE)
     addItem("Déodorant$persSuffix", 0.15 * p, PackingSection.TOILETTE)
     addItem("Gel douche et shampoing$persSuffix", 0.35 * p, PackingSection.TOILETTE)
@@ -657,8 +775,11 @@ private fun buildCategorizedItems(
         addItem("Peigne / soin après-rasage", 0.15, PackingSection.TOILETTE)
     }
 
+    // 5. Divers & Destination
     addItem("Sac pour le linge sale", 0.12, PackingSection.DIVERS)
-    addItem("Parapluie compact", 0.35, PackingSection.DIVERS)
+    if (season != Season.ETE || setting == TripSetting.VILLE || setting == TripSetting.CAMPAGNE) {
+        addItem("Parapluie compact", 0.35, PackingSection.DIVERS)
+    }
     addItem("Trousse pharmacie / pansements", 0.25, PackingSection.DIVERS)
     addItem("Lunettes de soleil$persSuffix", 0.10 * p, PackingSection.DIVERS)
 
@@ -969,8 +1090,8 @@ fun ValiseMeteoScreen() {
     var transportNumber by remember { mutableStateOf(saved?.transportNumber ?: "") }
     var terminalOrPlatform by remember { mutableStateOf(saved?.terminalOrPlatform ?: "") }
     var daysText by remember { mutableStateOf(saved?.daysText ?: "5") }
-    var travelersCountText by remember { mutableStateOf(saved?.travelersCountText ?: "1") }
-    var gender by remember { mutableStateOf(saved?.gender ?: TravelerGender.FEMME) }
+    var travelersCountText by remember { mutableStateOf(saved?.travelersCountText ?: "2") }
+    var gender by remember { mutableStateOf(saved?.gender ?: TravelerGender.MIXTE) }
     var maxWeightKgText by remember { mutableStateOf(saved?.maxWeightKgText ?: "") }
     var setting by remember { mutableStateOf(saved?.setting ?: TripSetting.MER) }
     var transport by remember { mutableStateOf(saved?.transport ?: TransportMode.VOITURE) }
@@ -979,10 +1100,12 @@ fun ValiseMeteoScreen() {
     var newItemWeightKgText by remember { mutableStateOf("") }
     var newItemSection by remember { mutableStateOf(PackingSection.DIVERS) }
 
+    val season = remember(departureDate) { detectSeason(departureDate) }
+
     var headerInfo by remember {
         mutableStateOf(
             saved?.headerInfo
-                ?: "5 jour(s) à Nice • ${TripSetting.MER.display} • ${TransportMode.VOITURE.display} • 1 pers."
+                ?: "5 jour(s) à Nice • ${TripSetting.MER.display} • ${TransportMode.VOITURE.display} • 2 pers."
         )
     }
     var weather by remember { mutableStateOf<WeatherResult?>(null) }
@@ -998,7 +1121,14 @@ fun ValiseMeteoScreen() {
         mutableStateListOf<PackingItem>().apply {
             addAll(
                 saved?.items
-                    ?: buildCategorizedItems(5, 1, TravelerGender.FEMME, TripSetting.MER, TransportMode.VOITURE)
+                    ?: buildCategorizedItems(
+                        days = 5,
+                        peopleCount = 2,
+                        gender = TravelerGender.MIXTE,
+                        setting = TripSetting.MER,
+                        transport = TransportMode.VOITURE,
+                        season = detectSeason("")
+                    )
             )
         }
     }
@@ -1019,18 +1149,19 @@ fun ValiseMeteoScreen() {
         newSetting: TripSetting = setting,
         newTransport: TransportMode = transport,
         newPeople: String = travelersCountText,
-        newGender: TravelerGender = gender
+        newGender: TravelerGender = gender,
+        newSeason: Season = season
     ) {
         val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
         val p = newPeople.toIntOrNull()?.coerceAtLeast(1) ?: 1
         val destLabel = destination.trim().ifBlank { "Destination" }
-        headerInfo = "$d jour(s) à $destLabel • ${newSetting.display} • ${newTransport.display} • $p pers. (${newGender.label})"
+        headerInfo = "$d jour(s) à $destLabel • ${newSeason.display} • ${newSetting.display} • ${newTransport.display} • $p pers. (${newGender.label})"
     }
 
     fun applyAutoDaysIfPossible(newDep: String, newRet: String) {
         computeDaysBetween(newDep, newRet)?.let { diff ->
             daysText = diff.toString()
-            syncHeader()
+            syncHeader(newSeason = detectSeason(newDep))
         }
     }
 
@@ -1272,7 +1403,7 @@ fun ValiseMeteoScreen() {
                                 fontSize = 16.sp
                             )
                             Text(
-                                text = "Check-list par rubriques selon le genre et le nombre de personnes, météo, calcul route/péage et voyages mémorisés.",
+                                text = "Vêtements Madame et Monsieur séparés, adaptés à la météo et à la saison, avec calculs route/péage et voyages mémorisés.",
                                 color = Color(0xFFCBD5E1),
                                 fontSize = 11.sp
                             )
@@ -1589,11 +1720,22 @@ fun ValiseMeteoScreen() {
                         onClick = {
                             val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
                             val p = travelersCountText.toIntOrNull()?.coerceAtLeast(1) ?: 1
+                            val activeSeason = detectSeason(departureDate)
                             daysText = d.toString()
                             travelersCountText = p.toString()
-                            syncHeader()
+                            syncHeader(newSeason = activeSeason)
                             items.clear()
-                            items.addAll(buildCategorizedItems(d, p, gender, setting, transport))
+                            items.addAll(
+                                buildCategorizedItems(
+                                    days = d,
+                                    peopleCount = p,
+                                    gender = gender,
+                                    setting = setting,
+                                    transport = transport,
+                                    season = activeSeason,
+                                    weather = weather
+                                )
+                            )
 
                             isLoadingWeather = true
                             scope.launch {
@@ -1604,6 +1746,24 @@ fun ValiseMeteoScreen() {
                                 }
                                 val wRes = fetchOpenMeteo(destination, d)
                                 weather = wRes
+
+                                // Ajuste les rubriques vêtements Madame / Monsieur avec la météo réelle reçue
+                                val nonWardrobe = items.filterNot {
+                                    it.section == PackingSection.VETEMENTS_MADAME ||
+                                        it.section == PackingSection.VETEMENTS_MONSIEUR
+                                }
+                                val updatedWardrobe = buildWardrobeItemsForGender(
+                                    days = d,
+                                    peopleCount = p,
+                                    gender = gender,
+                                    setting = setting,
+                                    season = activeSeason,
+                                    weather = wRes
+                                )
+                                items.clear()
+                                items.addAll(nonWardrobe)
+                                items.addAll(updatedWardrobe)
+
                                 roadSummary = if (transport == TransportMode.VOITURE || transport == TransportMode.TRAIN) {
                                     computeRoadSummary(effectiveDep, wRes.cityName, departureTime)
                                 } else {
@@ -1667,7 +1827,17 @@ fun ValiseMeteoScreen() {
                                 val d = daysText.toIntOrNull()?.coerceAtLeast(1) ?: 1
                                 val p = travelersCountText.toIntOrNull()?.coerceAtLeast(1) ?: 1
                                 items.clear()
-                                items.addAll(buildCategorizedItems(d, p, gender, setting, transport))
+                                items.addAll(
+                                    buildCategorizedItems(
+                                        days = d,
+                                        peopleCount = p,
+                                        gender = gender,
+                                        setting = setting,
+                                        transport = transport,
+                                        season = season,
+                                        weather = weather
+                                    )
+                                )
                             },
                             shape = RoundedCornerShape(10.dp)
                         ) {
@@ -1726,7 +1896,8 @@ fun ValiseMeteoScreen() {
                                                 setting = trip.setting
                                                 transport = trip.transport
                                                 roadSummary = null
-                                                headerInfo = "${trip.daysText} jour(s) à ${trip.destination} • ${trip.setting.display} • ${trip.transport.display} • ${trip.travelersCountText} pers. (${trip.gender.label})"
+                                                val s = detectSeason(trip.departureDate)
+                                                headerInfo = "${trip.daysText} jour(s) à ${trip.destination} • ${s.display} • ${trip.setting.display} • ${trip.transport.display} • ${trip.travelersCountText} pers. (${trip.gender.label})"
                                                 if (trip.items.isNotEmpty()) {
                                                     items.clear()
                                                     items.addAll(trip.items)
@@ -1880,7 +2051,7 @@ fun ValiseMeteoScreen() {
                         verticalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         Text(
-                            text = if (w.fromApi) "🌤️ Météo Open-Meteo — ${w.cityName}" else "🌤️ Météo — ${w.cityName}",
+                            text = if (w.fromApi) "🌤️ Météo Open-Meteo — ${w.cityName} (${season.display})" else "🌤️ Météo — ${w.cityName} (${season.display})",
                             style = MaterialTheme.typography.titleSmall,
                             fontWeight = FontWeight.Bold
                         )
@@ -2036,10 +2207,15 @@ fun ValiseMeteoScreen() {
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         PackingSection.entries.forEach { sec ->
+                            val shortLabel = when (sec) {
+                                PackingSection.VETEMENTS_MADAME -> "Madame"
+                                PackingSection.VETEMENTS_MONSIEUR -> "Monsieur"
+                                else -> sec.title.substringAfter(": ")
+                            }
                             FilterChip(
                                 selected = newItemSection == sec,
                                 onClick = { newItemSection = sec },
-                                label = { Text("${sec.emoji} ${sec.title.substringAfter(": ")}", fontSize = 11.sp) }
+                                label = { Text("${sec.emoji} $shortLabel", fontSize = 11.sp) }
                             )
                         }
                     }
