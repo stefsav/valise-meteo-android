@@ -590,10 +590,6 @@ private fun computeArrivalTime(depTimeStr: String, durationHours: Double): Strin
     return String.format(Locale.FRANCE, "%02dh%02d", arrH, arrM)
 }
 
-/**
- * Construit uniquement les vêtements Madame et/ou Monsieur adaptés à la météo,
- * à la saison, au cadre, au genre et au nombre de personnes.
- */
 private fun buildWardrobeItemsForGender(
     days: Int,
     peopleCount: Int,
@@ -650,47 +646,45 @@ private fun buildWardrobeItemsForGender(
         }
         val nightwear = max(1, (d / 4.0).roundToInt()) * count
 
-        result += PackingItem("$underwear sous-vêtements$suffix", underwear * 0.06, false, section)
-        result += PackingItem("$socks paires de chaussettes$suffix", socks * 0.05, false, section)
-        result += PackingItem(
+        fun pushClothing(label: String, kg: Double) {
+            result += PackingItem(name = label, weightKg = kg, checked = false, section = section)
+        }
+
+        pushClothing("$underwear sous-vêtements$suffix", underwear * 0.06)
+        pushClothing("$socks paires de chaussettes$suffix", socks * 0.05)
+        pushClothing(
             if (isHot) "$tops t-shirts / hauts légers$suffix" else "$tops t-shirts / hauts$suffix",
-            tops * 0.17,
-            false,
-            section
+            tops * 0.17
         )
-        result += PackingItem(
+        pushClothing(
             if (isHot) "$pants pantalons / shorts / jupes$suffix" else "$pants pantalons$suffix",
-            pants * 0.45,
-            false,
-            section
+            pants * 0.45
         )
-        result += PackingItem(
+        pushClothing(
             if (isCold) "$nightwear tenue(s) de nuit chaude(s)$suffix" else "$nightwear tenue(s) de nuit$suffix",
-            nightwear * 0.30,
-            false,
-            section
+            nightwear * 0.30
         )
 
         if (isCold) {
-            result += PackingItem("${count} doudoune(s) / manteau(x) chaud(s)", count * 0.80, false, section)
-            result += PackingItem("${count * 2} pull(s) ou polaire(s) chaud(s)", count * 0.90, false, section)
-            result += PackingItem("Bonnet, gants & écharpe$suffix", count * 0.25, false, section)
+            pushClothing("${count} doudoune(s) / manteau(x) chaud(s)", count * 0.80)
+            pushClothing("${count * 2} pull(s) ou polaire(s) chaud(s)", count * 0.90)
+            pushClothing("Bonnet, gants & écharpe$suffix", count * 0.25)
         } else if (isHot) {
-            result += PackingItem("${count} gilet(s) ou veste(s) légère(s) soirée", count * 0.30, false, section)
-            result += PackingItem("Chapeau / casquette$suffix", count * 0.10, false, section)
+            pushClothing("${count} gilet(s) ou veste(s) légère(s) soirée", count * 0.30)
+            pushClothing("Chapeau / casquette$suffix", count * 0.10)
         } else {
-            result += PackingItem("${count} veste(s) imperméable / coupe-vent", count * 0.45, false, section)
-            result += PackingItem("${count} pull(s) ou gilet(s) mi-saison", count * 0.45, false, section)
+            pushClothing("${count} veste(s) imperméable / coupe-vent", count * 0.45)
+            pushClothing("${count} pull(s) ou gilet(s) mi-saison", count * 0.45)
         }
 
         if (setting == TripSetting.MER || isHot) {
-            result += PackingItem("${count} maillot(s) de bain", count * 0.15, false, section)
+            pushClothing("${count} maillot(s) de bain", count * 0.15)
         }
         if (isLady && (setting == TripSetting.VILLE || setting == TripSetting.MER || !isCold)) {
-            result += PackingItem("${count} robe(s) ou tenue(s) habillée(s)", count * 0.30, false, section)
+            pushClothing("${count} robe(s) ou tenue(s) habillée(s)", count * 0.30)
         }
         if (!isLady && (setting == TripSetting.VILLE || !isCold)) {
-            result += PackingItem("${count} chemise(s) ou polo(s)", count * 0.25, false, section)
+            pushClothing("${count} chemise(s) ou polo(s)", count * 0.25)
         }
     }
 
@@ -718,7 +712,6 @@ private fun buildCategorizedItems(
         list += PackingItem(name = name, weightKg = weightKg, checked = false, section = section)
     }
 
-    // 1. Sac à dos / À main
     when (transport) {
         TransportMode.VOITURE -> {
             addItem("Permis / Carte grise / Assurance", 0.15, PackingSection.SAC_A_MAIN)
@@ -740,10 +733,8 @@ private fun buildCategorizedItems(
         }
     }
 
-    // 2. Vêtements Madame et/ou Monsieur adaptés à la météo et la saison
     list += buildWardrobeItemsForGender(d, p, gender, setting, season, weather)
 
-    // 3. Chaussures
     when (setting) {
         TripSetting.RANDONNEE, TripSetting.MONTAGNE -> {
             addItem("Chaussures de randonnée / trail$persSuffix", 0.90 * p, PackingSection.CHAUSSURES)
@@ -759,7 +750,6 @@ private fun buildCategorizedItems(
         }
     }
 
-    // 4. Toilette
     addItem("Brosse à dents et dentifrice$persSuffix", 0.15 * p, PackingSection.TOILETTE)
     addItem("Déodorant$persSuffix", 0.15 * p, PackingSection.TOILETTE)
     addItem("Gel douche et shampoing$persSuffix", 0.35 * p, PackingSection.TOILETTE)
@@ -775,7 +765,6 @@ private fun buildCategorizedItems(
         addItem("Peigne / soin après-rasage", 0.15, PackingSection.TOILETTE)
     }
 
-    // 5. Divers & Destination
     addItem("Sac pour le linge sale", 0.12, PackingSection.DIVERS)
     if (season != Season.ETE || setting == TripSetting.VILLE || setting == TripSetting.CAMPAGNE) {
         addItem("Parapluie compact", 0.35, PackingSection.DIVERS)
@@ -1747,7 +1736,6 @@ fun ValiseMeteoScreen() {
                                 val wRes = fetchOpenMeteo(destination, d)
                                 weather = wRes
 
-                                // Ajuste les rubriques vêtements Madame / Monsieur avec la météo réelle reçue
                                 val nonWardrobe = items.filterNot {
                                     it.section == PackingSection.VETEMENTS_MADAME ||
                                         it.section == PackingSection.VETEMENTS_MONSIEUR
