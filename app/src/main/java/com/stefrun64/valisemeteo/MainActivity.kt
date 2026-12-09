@@ -162,8 +162,8 @@ data class PackingItem(
     val id: String = UUID.randomUUID().toString(),
     val name: String,
     val weightKg: Double,
-    val section: PackingSection = PackingSection.DIVERS,
-    val checked: Boolean = false
+    val checked: Boolean = false,
+    val section: PackingSection = PackingSection.DIVERS
 )
 
 data class DailyForecast(
@@ -262,8 +262,8 @@ private fun itemsToJsonArray(items: List<PackingItem>): JSONArray {
                 put("id", item.id)
                 put("name", item.name)
                 put("weightKg", item.weightKg)
-                put("section", item.section.name)
                 put("checked", item.checked)
+                put("section", item.section.name)
             }
         )
     }
@@ -285,8 +285,8 @@ private fun jsonArrayToItems(arr: JSONArray?): List<PackingItem> {
                     id = obj.optString("id", UUID.randomUUID().toString()),
                     name = name,
                     weightKg = obj.optDouble("weightKg", 0.2),
-                    section = sec,
-                    checked = obj.optBoolean("checked", false)
+                    checked = obj.optBoolean("checked", false),
+                    section = sec
                 )
             )
         }
@@ -563,10 +563,6 @@ private fun computeArrivalTime(depTimeStr: String, durationHours: Double): Strin
     return String.format(Locale.FRANCE, "%02dh%02d", arrH, arrM)
 }
 
-/**
- * Génère la liste structurée par rubriques (comme sur le site)
- * en fonction de la durée, du cadre, du transport, du genre et du nombre de personnes.
- */
 private fun buildCategorizedItems(
     days: Int,
     peopleCount: Int,
@@ -579,105 +575,103 @@ private fun buildCategorizedItems(
     val persSuffix = if (p > 1) " ($p pers.)" else ""
 
     val list = mutableListOf<PackingItem>()
+    fun addItem(name: String, weightKg: Double, section: PackingSection) {
+        list += PackingItem(name = name, weightKg = weightKg, checked = false, section = section)
+    }
 
-    // 1. Sac à dos / À main
     when (transport) {
         TransportMode.VOITURE -> {
-            list += PackingItem("Permis / Carte grise / Assurance", 0.15, PackingSection.SAC_A_MAIN)
-            list += PackingItem("Téléphone + support + câble allume-cigare", 0.45, PackingSection.SAC_A_MAIN)
-            list += PackingItem("En-cas, gourde, café$persSuffix", 0.85 * p, PackingSection.SAC_A_MAIN)
-            list += PackingItem("Playlist / GPS / Waze", 0.10, PackingSection.SAC_A_MAIN)
+            addItem("Permis / Carte grise / Assurance", 0.15, PackingSection.SAC_A_MAIN)
+            addItem("Téléphone + support + câble allume-cigare", 0.45, PackingSection.SAC_A_MAIN)
+            addItem("En-cas, gourde, café$persSuffix", 0.85 * p, PackingSection.SAC_A_MAIN)
+            addItem("Playlist / GPS / Waze", 0.10, PackingSection.SAC_A_MAIN)
         }
         TransportMode.AVION -> {
-            list += PackingItem("Carte d'identité / Passeport + carte d'embarquement$persSuffix", 0.15 * p, PackingSection.SAC_A_MAIN)
-            list += PackingItem("Téléphone + batterie externe + écouteurs", 0.55, PackingSection.SAC_A_MAIN)
-            list += PackingItem("Liquides < 100 ml en pochette transparente", 0.30, PackingSection.SAC_A_MAIN)
-            list += PackingItem("Gourde vide (à remplir après contrôle) + encas$persSuffix", 0.35 * p, PackingSection.SAC_A_MAIN)
+            addItem("Carte d'identité / Passeport + carte d'embarquement$persSuffix", 0.15 * p, PackingSection.SAC_A_MAIN)
+            addItem("Téléphone + batterie externe + écouteurs", 0.55, PackingSection.SAC_A_MAIN)
+            addItem("Liquides < 100 ml en pochette transparente", 0.30, PackingSection.SAC_A_MAIN)
+            addItem("Gourde vide (à remplir après contrôle) + encas$persSuffix", 0.35 * p, PackingSection.SAC_A_MAIN)
         }
         TransportMode.TRAIN -> {
-            list += PackingItem("Billet de train + pièce d'identité$persSuffix", 0.15 * p, PackingSection.SAC_A_MAIN)
-            list += PackingItem("Téléphone + chargeur + écouteurs", 0.45, PackingSection.SAC_A_MAIN)
-            list += PackingItem("Gourde + encas pour le trajet$persSuffix", 0.65 * p, PackingSection.SAC_A_MAIN)
-            list += PackingItem("Livre / liseuse / coussin léger", 0.35, PackingSection.SAC_A_MAIN)
+            addItem("Billet de train + pièce d'identité$persSuffix", 0.15 * p, PackingSection.SAC_A_MAIN)
+            addItem("Téléphone + chargeur + écouteurs", 0.45, PackingSection.SAC_A_MAIN)
+            addItem("Gourde + encas pour le trajet$persSuffix", 0.65 * p, PackingSection.SAC_A_MAIN)
+            addItem("Livre / liseuse / coussin léger", 0.35, PackingSection.SAC_A_MAIN)
         }
     }
 
-    // 2. Bagage principal : Vêtements
     val underwear = (d + 1) * p
     val socks = d * p
     val tops = (d * 0.8).toInt().coerceAtLeast(1) * p
     val pants = ((d / 3.0).roundToInt().coerceAtLeast(1)) * p
     val nightwear = ((d / 4.0).roundToInt().coerceAtLeast(1)) * p
 
-    list += PackingItem("$underwear sous-vêtements$persSuffix", underwear * 0.06, PackingSection.VETEMENTS)
-    list += PackingItem("$socks paires de chaussettes$persSuffix", socks * 0.05, PackingSection.VETEMENTS)
-    list += PackingItem("$tops t-shirts / hauts$persSuffix", tops * 0.18, PackingSection.VETEMENTS)
-    list += PackingItem("$pants pantalons / shorts$persSuffix", pants * 0.45, PackingSection.VETEMENTS)
-    list += PackingItem("$nightwear tenue(s) de nuit (pyjama)$persSuffix", nightwear * 0.30, PackingSection.VETEMENTS)
-    list += PackingItem("${p} veste(s) légère(s) ou imperméable(s)", p * 0.45, PackingSection.VETEMENTS)
+    addItem("$underwear sous-vêtements$persSuffix", underwear * 0.06, PackingSection.VETEMENTS)
+    addItem("$socks paires de chaussettes$persSuffix", socks * 0.05, PackingSection.VETEMENTS)
+    addItem("$tops t-shirts / hauts$persSuffix", tops * 0.18, PackingSection.VETEMENTS)
+    addItem("$pants pantalons / shorts$persSuffix", pants * 0.45, PackingSection.VETEMENTS)
+    addItem("$nightwear tenue(s) de nuit (pyjama)$persSuffix", nightwear * 0.30, PackingSection.VETEMENTS)
+    addItem("${p} veste(s) légère(s) ou imperméable(s)", p * 0.45, PackingSection.VETEMENTS)
 
     if (setting == TripSetting.MONTAGNE || setting == TripSetting.RANDONNEE || setting == TripSetting.CAMPAGNE) {
-        list += PackingItem("${p} polaire(s) / pull(s) chaud(s)", p * 0.55, PackingSection.VETEMENTS)
+        addItem("${p} polaire(s) / pull(s) chaud(s)", p * 0.55, PackingSection.VETEMENTS)
     } else {
-        list += PackingItem("${p} pull(s) de mi-saison", p * 0.45, PackingSection.VETEMENTS)
+        addItem("${p} pull(s) de mi-saison", p * 0.45, PackingSection.VETEMENTS)
     }
 
     if (setting == TripSetting.MER) {
-        list += PackingItem("${p} maillot(s) de bain", p * 0.20, PackingSection.VETEMENTS)
+        addItem("${p} maillot(s) de bain", p * 0.20, PackingSection.VETEMENTS)
     }
     if (gender == TravelerGender.FEMME || gender == TravelerGender.MIXTE) {
         val dressCount = if (gender == TravelerGender.MIXTE) max(1, p / 2) else p
-        list += PackingItem("$dressCount tenue(s) habillée(s) / robe(s)", dressCount * 0.35, PackingSection.VETEMENTS)
+        addItem("$dressCount tenue(s) habillée(s) / robe(s)", dressCount * 0.35, PackingSection.VETEMENTS)
     }
 
-    // 3. Bagage principal : Chaussures
     when (setting) {
         TripSetting.RANDONNEE, TripSetting.MONTAGNE -> {
-            list += PackingItem("Chaussures de randonnée / trail$persSuffix", 0.90 * p, PackingSection.CHAUSSURES)
-            list += PackingItem("Chaussures légères / repos le soir$persSuffix", 0.55 * p, PackingSection.CHAUSSURES)
+            addItem("Chaussures de randonnée / trail$persSuffix", 0.90 * p, PackingSection.CHAUSSURES)
+            addItem("Chaussures légères / repos le soir$persSuffix", 0.55 * p, PackingSection.CHAUSSURES)
         }
         TripSetting.MER -> {
-            list += PackingItem("Baskets / chaussures confortables$persSuffix", 0.75 * p, PackingSection.CHAUSSURES)
-            list += PackingItem("Sandales / tongs plage$persSuffix", 0.35 * p, PackingSection.CHAUSSURES)
+            addItem("Baskets / chaussures confortables$persSuffix", 0.75 * p, PackingSection.CHAUSSURES)
+            addItem("Sandales / tongs plage$persSuffix", 0.35 * p, PackingSection.CHAUSSURES)
         }
         else -> {
-            list += PackingItem("Baskets / chaussures confortables (voyage)$persSuffix", 0.75 * p, PackingSection.CHAUSSURES)
-            list += PackingItem("$p paire(s) de chaussures de ville soignées", 0.80 * p, PackingSection.CHAUSSURES)
+            addItem("Baskets / chaussures confortables (voyage)$persSuffix", 0.75 * p, PackingSection.CHAUSSURES)
+            addItem("$p paire(s) de chaussures de ville soignées", 0.80 * p, PackingSection.CHAUSSURES)
         }
     }
 
-    // 4. Bagage principal : Toilette (selon genre et nombre de personnes)
-    list += PackingItem("Brosse à dents et dentifrice$persSuffix", 0.15 * p, PackingSection.TOILETTE)
-    list += PackingItem("Déodorant$persSuffix", 0.15 * p, PackingSection.TOILETTE)
-    list += PackingItem("Gel douche et shampoing$persSuffix", 0.35 * p, PackingSection.TOILETTE)
-    list += PackingItem("Crème solaire & baume lèvres$persSuffix", 0.20 * p, PackingSection.TOILETTE)
+    addItem("Brosse à dents et dentifrice$persSuffix", 0.15 * p, PackingSection.TOILETTE)
+    addItem("Déodorant$persSuffix", 0.15 * p, PackingSection.TOILETTE)
+    addItem("Gel douche et shampoing$persSuffix", 0.35 * p, PackingSection.TOILETTE)
+    addItem("Crème solaire & baume lèvres$persSuffix", 0.20 * p, PackingSection.TOILETTE)
 
     if (gender == TravelerGender.FEMME || gender == TravelerGender.MIXTE) {
-        list += PackingItem("Démaquillant et cotons", 0.25, PackingSection.TOILETTE)
-        list += PackingItem("Protections périodiques", 0.20, PackingSection.TOILETTE)
-        list += PackingItem("Brosse à cheveux / accessoires", 0.20, PackingSection.TOILETTE)
+        addItem("Démaquillant et cotons", 0.25, PackingSection.TOILETTE)
+        addItem("Protections périodiques", 0.20, PackingSection.TOILETTE)
+        addItem("Brosse à cheveux / accessoires", 0.20, PackingSection.TOILETTE)
     }
     if (gender == TravelerGender.HOMME || gender == TravelerGender.MIXTE) {
-        list += PackingItem("Rasoir / mousse ou tondeuse", 0.25, PackingSection.TOILETTE)
-        list += PackingItem("Peigne / soin après-rasage", 0.15, PackingSection.TOILETTE)
+        addItem("Rasoir / mousse ou tondeuse", 0.25, PackingSection.TOILETTE)
+        addItem("Peigne / soin après-rasage", 0.15, PackingSection.TOILETTE)
     }
 
-    // 5. Bagage principal : Divers & Destination
-    list += PackingItem("Sac pour le linge sale", 0.12, PackingSection.DIVERS)
-    list += PackingItem("Parapluie compact", 0.35, PackingSection.DIVERS)
-    list += PackingItem("Trousse pharmacie / pansements", 0.25, PackingSection.DIVERS)
-    list += PackingItem("Lunettes de soleil$persSuffix", 0.10 * p, PackingSection.DIVERS)
+    addItem("Sac pour le linge sale", 0.12, PackingSection.DIVERS)
+    addItem("Parapluie compact", 0.35, PackingSection.DIVERS)
+    addItem("Trousse pharmacie / pansements", 0.25, PackingSection.DIVERS)
+    addItem("Lunettes de soleil$persSuffix", 0.10 * p, PackingSection.DIVERS)
 
     if (transport == TransportMode.VOITURE) {
-        list += PackingItem("Chargeur voiture + câble", 0.20, PackingSection.DIVERS)
-        list += PackingItem("Papiers voiture / assistance dépannage", 0.15, PackingSection.DIVERS)
+        addItem("Chargeur voiture + câble", 0.20, PackingSection.DIVERS)
+        addItem("Papiers voiture / assistance dépannage", 0.15, PackingSection.DIVERS)
     }
     if (setting == TripSetting.RANDONNEE || setting == TripSetting.MONTAGNE) {
-        list += PackingItem("Lampe frontale + couverture de survie", 0.25, PackingSection.DIVERS)
-        list += PackingItem("Poche à eau / gourde 1,5 L$persSuffix", 0.25 * p, PackingSection.DIVERS)
+        addItem("Lampe frontale + couverture de survie", 0.25, PackingSection.DIVERS)
+        addItem("Poche à eau / gourde 1,5 L$persSuffix", 0.25 * p, PackingSection.DIVERS)
     }
     if (setting == TripSetting.MER) {
-        list += PackingItem("Serviette(s) de plage microfibre$persSuffix", 0.35 * p, PackingSection.DIVERS)
+        addItem("Serviette(s) de plage microfibre$persSuffix", 0.35 * p, PackingSection.DIVERS)
     }
 
     return list
@@ -1312,7 +1306,6 @@ fun ValiseMeteoScreen() {
                         }
                     }
 
-                    // Genre + Nombre de personnes
                     Text(
                         text = "VOYAGEURS (GENRE & NOMBRE DE PERSONNES)",
                         style = MaterialTheme.typography.labelMedium,
@@ -1775,7 +1768,6 @@ fun ValiseMeteoScreen() {
             }
         }
 
-        // Bannière trajet style capture Google Sites
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -1876,7 +1868,6 @@ fun ValiseMeteoScreen() {
             }
         }
 
-        // Météo
         weather?.let { w ->
             item {
                 Card(
@@ -1905,7 +1896,6 @@ fun ValiseMeteoScreen() {
             }
         }
 
-        // Double compteur poids (Sac principal/cabine vs Bagage principal/valise)
         item {
             Card(
                 modifier = Modifier.fillMaxWidth(),
@@ -2035,7 +2025,6 @@ fun ValiseMeteoScreen() {
 
                     HorizontalDivider()
 
-                    // Ajout d'un article personnalisé avec choix de rubrique
                     Text(
                         text = "AJOUTER UN ARTICLE DANS UNE RUBRIQUE",
                         style = MaterialTheme.typography.labelSmall,
@@ -2088,8 +2077,8 @@ fun ValiseMeteoScreen() {
                                         PackingItem(
                                             name = trimmed,
                                             weightKg = finalWeight,
-                                            section = newItemSection,
-                                            checked = false
+                                            checked = false,
+                                            section = newItemSection
                                         )
                                     )
                                     newItemName = ""
@@ -2105,7 +2094,6 @@ fun ValiseMeteoScreen() {
             }
         }
 
-        // Affichage des 5 rubriques structurées comme sur le site
         PackingSection.entries.forEach { section ->
             val sectionItems = items.filter { it.section == section }
             if (sectionItems.isNotEmpty()) {
